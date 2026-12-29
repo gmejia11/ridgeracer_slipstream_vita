@@ -71,6 +71,7 @@ void controls_menu_patch(void);
 void social_patch(void);
 void perf_patch(void);
 void sound_thread_patch(void);
+void race_end_patch(void);
 void fastpath_patch(void);
 
 void so_patch(void) {
@@ -83,6 +84,7 @@ void so_patch(void) {
 	social_patch();        // hide Facebook / share widgets
 	perf_patch();
 	sound_thread_patch();  // after the profiler's hooks
+	race_end_patch();      // no pause at the finish line
 	// Sample hook with symbol name
 	// hook_addr((uintptr_t)so_symbol(&so_mod, "_ZN6glitch2os7Printer5printEPKcz"), (uintptr_t)&hookedFunction);
 	// Or with offset

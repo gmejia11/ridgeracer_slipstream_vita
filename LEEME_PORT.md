@@ -175,6 +175,14 @@ target `make dump` baja el core dump y lo analiza con vita-parse-core.
   `CRenderManager::Render` dibuja; Render lo espera antes de volver. FMOD Ex no admite llamadas simultáneas y la
   lógica del juego lo usa en todas partes, el dibujo no. `BackgroundMusicPlayer::Update` sigue en el hilo del
   juego (abre archivos). Se desactiva con `soundthread 0`. perf.txt: línea "sound thread/frame".
+- **Fin de carrera** (`source/race_end.c`): el fotograma de la meta duraba ~0,4 s porque el juego guardaba el perfil
+  dos veces (JSON + cifrado + escritura), evaluaba los logros y creaba la ventana de premios, todo seguido. Ahora
+  `PlayerProfile::Save` solo anota el guardado; a los 4 fotogramas se copia el perfil a un `ConfigNode` (una vez para
+  todos los guardados anotados) y otro hilo lo convierte, cifra y escribe. Los logros y la ventana van en fotogramas
+  separados. `PlayerProfile::Load`, la salida y el destructor esperan a que el guardado termine. Necesita `cores 1`.
+- **"Watch ad" oculto** (`source/social.c`): no hay anuncios en la Vita (el juego se ve sin conexión y deja el botón
+  gris). `InitAdFrame` hace lo mismo que en una carrera sin premio por anuncio; en la selección de coche se usa la
+  rama del juego que lo oculta; `BWatchVideo` de la tienda va con las marcas del XML. `social 1` los muestra.
 - **Relojes** (`clocks_check` en `glutil.c`): además de al arrancar, cada 120 fotogramas se comprueba que CPU, bus
   y GPU sigan a 444/222/222 MHz. En la consola la GPU aparecía a 111 MHz poco después de arrancar, y las carreras
   quedaban limitadas por la GPU. Solo sube relojes, no baja los que ponga un plugin. perf.txt: línea "clocks".

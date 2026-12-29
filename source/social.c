@@ -11,6 +11,10 @@
  * no duplicates and the XML stays well-formed). Everything else in the layout
  * is untouched. Show them again with "social 1" in config.txt.
  *
+ * The "watch ad" buttons (no ads here: the game sees itself offline and greys
+ * them out) go the same way. Two of them are not made from a layout or are shown
+ * by code, so those use the game's own way of not having an ad to offer.
+ *
  * pugi::xml_parse_result xml_document::load_buffer(const void *contents,
  *     size_t size, unsigned options, xml_encoding enc)
  *   r0 = &result (hidden), r1 = this, r2 = contents, r3 = size, stack: options, enc
@@ -44,6 +48,7 @@ static const char *const social_marks[] = {
     "name=\"SChallengeFbIcon\"",    // ResultsGUI: challenge via Facebook / Game Center icons
     "name=\"SChallengeGCIcon\"",
     "challange_gamecenter_icon.png\"", // Templates: Game Center icon on friend lines
+    "name=\"BWatchVideo\"",          // ShopGUI: watch a video for free money
 };
 #define N_MARKS (sizeof(social_marks) / sizeof(social_marks[0]))
 
@@ -160,8 +165,38 @@ static void *exec_tramp(uintptr_t a) {
     return mem;
 }
 
+void *fp_make_tramp(uintptr_t a);
+
+// CRewardsPopUp (after a race): what InitAdFrame does for a race without an ad
+// bonus. Everything else checks these pointers.
+static void rewards_no_ad(uint8_t *popup) {
+    static const uint16_t frames[] = { 496, 504, 508, 512, 516, 520 };
+    for (unsigned i = 0; i < sizeof(frames) / sizeof(frames[0]); i++)
+        *(void **)(popup + frames[i]) = NULL;
+}
+
+// Car selection: "true" hides the button and shows the news bar in its place
+static void (*booster_check_orig)(void *booster, int hide);
+static void booster_no_ad(void *booster, int hide) {
+    booster_check_orig(booster, 1);
+}
+
+static void hide_ads(void) {
+    uintptr_t rw = so_symbol(&so_mod, "_ZN13CRewardsPopUp11InitAdFrameEv");
+    uintptr_t bo = so_symbol(&so_mod, "_ZN16CCarSelectionGUI18CWatchAdForBooster16CheckIfAvailableEb");
+    const uint32_t *f = (const uint32_t *)rw, *g = (const uint32_t *)bo;
+    // push {r4-r8, sl, fp, lr}; vpush {d8}; ... str r3, [r5, #520]; ... str r3, [r5, #496]
+    if (rw && f[0] == 0xE92D4DF0 && f[1] == 0xED2D8B02 && f[23] == 0xE5853208 && f[29] == 0xE58531F0)
+        hook_addr(rw, (uintptr_t)rewards_no_ad);
+    // push {r4-r7, fp, lr}; add fp, sp, #20
+    if (bo && g[0] == 0xE92D48F0 && g[1] == 0xE28DB014 &&
+        (*(void **)&booster_check_orig = fp_make_tramp(bo)))
+        hook_addr(bo, (uintptr_t)booster_no_ad);
+}
+
 void social_patch(void) {
     if (setting_social) return;
+    hide_ads();
     uintptr_t a = so_symbol(&so_mod, "_ZN4pugi12xml_document11load_bufferEPKvjjNS_12xml_encodingE");
     const uint32_t *f = (const uint32_t *)a;
     // 2.5.4: push {fp, lr}; add fp, sp, #4; sub sp, sp, #32

@@ -127,6 +127,7 @@ set(SOURCES
     source/patch.c
     source/audio.c
     source/sound_thread.c
+    source/race_end.c
     source/stubs.c
     source/perf.c
     source/fastpath.c

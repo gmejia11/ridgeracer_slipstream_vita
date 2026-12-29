@@ -19,6 +19,7 @@
 #include <stdlib.h>
 
 #include "utils/utils.h"
+#include "race_end.h"
 #include "utils/logger.h"
 
 #define BIONIC_CLOCK_REALTIME           0
@@ -112,6 +113,7 @@ void abort_soloader() {
 
 void exit_soloader(int status) {
     l_fatal("Exit(%i) called from %p", status, __builtin_return_address(0));
+    profile_save_flush();
     exit(status);
 }
 

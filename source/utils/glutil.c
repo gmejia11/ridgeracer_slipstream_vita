@@ -11,6 +11,7 @@
 
 #include "utils/utils.h"
 #include "utils/dialog.h"
+#include "race_end.h"
 #include "utils/logger.h"
 #include "utils/settings.h"
 
@@ -84,6 +85,7 @@ void clocks_check(void) {
 }
 
 EGLBoolean eglSwapBuffers_soloader(EGLDisplay display, EGLSurface surface) {
+    profile_save_frame();
     static uint64_t prev_end;
     static float ema_ms = 10.0f;
     static int interval = 1, slow_streak, fast_streak;

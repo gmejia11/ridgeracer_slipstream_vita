@@ -71,7 +71,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | `core3` | `1` | Let the sound and background loading threads also use the 4th core (only with CapUnlocker, needs `cores 1`) |
 | `soundthread` | `1` | Update the sound on another core while the frame is drawn (needs `cores 1`) |
 | `touch_controls` | `0` | `1` shows the touch pedals and arrows during races again; the nitro button is always shown, and the tutorial shows them all |
-| `social` | `0` | `1` shows the (non-working) social network buttons again |
+| `social` | `0` | `1` shows the (non-working) social network and "watch ad" buttons again |
 
 ## Setup Instructions (For End Users)
 
