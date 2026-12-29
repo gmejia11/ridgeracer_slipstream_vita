@@ -52,7 +52,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | Circle | Back |
 | Start | Pause |
 | Select | Android "Back" |
-| Touch screen | Navigate menus (tap) / touch controls |
+| Touch screen | Navigate menus (tap) / race nitro button (pedals and arrows only with `touch_controls 1`) |
 | Tilting the Vita | Tilt steering (if selected in the game's settings) |
 
 - Optional settings can be written to `ux0:data/ridgeracer/config.txt`, one `name value` per line (e.g. `msaa 1`):
@@ -69,6 +69,8 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | `deflate` | `1` | Decompress the OBB data with libdeflate |
 | `cores` | `1` | Pin the game's threads to the Vita's CPU cores |
 | `core3` | `1` | Let the sound and background loading threads also use the 4th core (only with CapUnlocker, needs `cores 1`) |
+| `soundthread` | `1` | Update the sound on another core while the frame is drawn (needs `cores 1`) |
+| `touch_controls` | `0` | `1` shows the touch pedals and arrows during races again; the nitro button is always shown, and the tutorial shows them all |
 | `social` | `0` | `1` shows the (non-working) social network buttons again |
 
 ## Setup Instructions (For End Users)

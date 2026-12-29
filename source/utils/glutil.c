@@ -45,6 +45,8 @@ void gl_init() {
     // keep vitaGL's garbage collector off the game's core (see reimpl/pthr.c)
     if (setting_cores)
         vglSetupGarbageCollector(0x10000100, SCE_KERNEL_CPU_MASK_USER_2);
+    extern GLboolean vgl_use_vao_layouts;   // lib/vitagl/source/buffers.c
+    vgl_use_vao_layouts = setting_rw_vaocache ? GL_TRUE : GL_FALSE;
     vglInitExtended(0, 960, 544, 6 * 1024 * 1024, msaa);
 }
 

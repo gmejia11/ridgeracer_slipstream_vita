@@ -38,6 +38,8 @@ void *index_object; // Index object address for vgl* draw pipeline
 
 static vao default_vao; // Vertex Array Object used when no vao is bound
 vao *cur_vao = &default_vao; // Current in-use vertex array object
+GLboolean vgl_use_vao_layouts = GL_TRUE; // Reuse vertex programs already patched for a VAO
+uint32_t vgl_vao_layouts_hits = 0, vgl_vao_layouts_misses = 0; // Usage stats for the above
 
 query *active_query = NULL; // Active query object
 static query queries[MAX_QUERIES_NUM]; // Available query objects pool
@@ -45,6 +47,8 @@ uint32_t *queries_buffer = NULL; // Buffer used for visibility testing
 SceGxmNotification query_fence; // Fence used for occlusion queries sync
 
 void reset_vao(vao *v) {
+	vao_layouts_reset(v);
+	v->layouts_idx = 0;
 	vgl_memset(v->vertex_attrib_offsets, 0, sizeof(uint32_t) * VERTEX_ATTRIBS_NUM);
 	vgl_memset(v->vertex_attrib_vbo, 0, sizeof(uint32_t) * VERTEX_ATTRIBS_NUM);
 	for (int i = 0; i < VERTEX_ATTRIBS_NUM; i++) {

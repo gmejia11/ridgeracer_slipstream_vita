@@ -342,6 +342,7 @@ typedef struct {
 	SceGxmVertexAttribute attr[VERTEX_ATTRIBS_NUM];
 	SceGxmVertexStream stream[VERTEX_ATTRIBS_NUM];
 	uint8_t attr_map[VERTEX_ATTRIBS_NUM];
+	uint32_t layout_serial;
 	SceGxmVertexProgram *vprog;
 	SceGxmFragmentProgram *fprog;
 	blend_config blend_info;
@@ -390,6 +391,9 @@ static inline __attribute__((always_inline)) uniform *get_uniform_from_ptr(GLint
 #else
 #define get_uniform_from_ptr(ptr, offs) (-ptr)
 #endif
+
+// Source of unique ids for programs layout, bumped whenever a program gets created, linked or has its attributes rebound
+static uint32_t program_layout_serial = 0;
 
 void release_shader(shader *s) {
 	// Deallocating shader and unregistering it from sceGxmShaderPatcher
@@ -1252,6 +1256,35 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 #endif
 	}
 
+#if !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
+	// Reuse the vertex program patched by a previous draw with the same VAO and program.
+	// Only attributes sourced from vertex buffers get cached, so only their addresses have to be gathered again
+	GLboolean can_cache_layout = vgl_use_vao_layouts && !top_idx && !(index_type & 2);
+	if (can_cache_layout) {
+		for (int l = 0; l < VAO_LAYOUTS_NUM; l++) {
+			vao_layout *layout = &cur_vao->layouts[l];
+			if (layout->prog_serial != p->layout_serial || layout->index_type != index_type)
+				continue;
+			vgl_vao_layouts_hits++;
+			p->vprog = layout->vprog;
+			sceGxmSetVertexProgram(gxm_context, p->vprog);
+			upload_uniforms();
+			for (int i = 0; i < p->attr_num; i++) {
+				uint8_t attr_idx = p->attr_map[i];
+				vbo *attr_vbo = (vbo *)cur_vao->vertex_attrib_vbo[attr_idx];
+				attr_vbo->last_frame = vgl_framecount;
+				sceGxmSetVertexStream(gxm_context, i, layout->is_packed ? attr_vbo->ptr : (uint8_t *)attr_vbo->ptr + cur_vao->vertex_attrib_offsets[attr_idx]);
+			}
+#ifdef HAVE_PROFILING
+			shaders_draw_profiler_cnt += sceKernelGetProcessTimeLow() - draw_start;
+			shaders_draw_cnt++;
+#endif
+			return GL_TRUE;
+		}
+	}
+	vgl_vao_layouts_misses++;
+#endif
+
 	// Aligning attributes
 	SceGxmVertexAttribute *attributes;
 	SceGxmVertexStream *streams;
@@ -1401,6 +1434,24 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 	// Uploading new vertex program
 	patch_vertex_program(gxm_shader_patcher, p->vshader->id, attributes, p->attr_num, streams, p->attr_num, &p->vprog);
 	sceGxmSetVertexProgram(gxm_context, p->vprog);
+
+#if !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
+	if (can_cache_layout && p->vprog && p->attr_num) {
+		for (int i = 0; i < p->attr_num; i++) {
+			uint8_t attr_idx = p->attr_map[i];
+			if (!(cur_vao->vertex_attrib_state & (1 << attr_idx)) || !cur_vao->vertex_attrib_vbo[attr_idx])
+				can_cache_layout = GL_FALSE;
+		}
+		if (can_cache_layout) {
+			vao_layout *layout = &cur_vao->layouts[cur_vao->layouts_idx];
+			cur_vao->layouts_idx = (cur_vao->layouts_idx + 1) % VAO_LAYOUTS_NUM;
+			layout->prog_serial = p->layout_serial;
+			layout->vprog = p->vprog;
+			layout->index_type = index_type;
+			layout->is_packed = is_packed;
+		}
+	}
+#endif
 
 	// Uploading both fragment and vertex uniforms data
 	upload_uniforms();
@@ -1883,6 +1934,7 @@ GLuint glCreateProgram(void) {
 		if (!(progs[i - 1].status)) {
 			res = i--;
 			progs[i].status = PROG_UNLINKED;
+			progs[i].layout_serial = ++program_layout_serial;
 			progs[i].attr_num = 0;
 #ifdef ENABLE_LEGACY_PIPELINE
 			progs[i].attr_mode = VGL_ATTRIB_REGULAR;
@@ -2119,6 +2171,7 @@ void glLinkProgram(GLuint progr) {
 
 	// Grabbing passed program
 	program *p = &progs[progr - 1];
+	p->layout_serial = ++program_layout_serial;
 #ifndef SKIP_ERROR_HANDLING
 	if (glsl_sema_mode == VGL_MODE_POSTPONED) {
 		if (!(p->fshader->prog || (p->fshader->is_glsl && p->fshader->source)) || !(p->vshader->prog || (p->vshader->is_glsl && p->vshader->source))) {
@@ -2944,6 +2997,8 @@ void glEnableVertexAttribArray(GLuint index) {
 		SET_GL_ERROR(GL_INVALID_VALUE)
 	}
 #endif
+	if (!(cur_vao->vertex_attrib_state & (1 << index)))
+		vao_layouts_reset(cur_vao);
 	cur_vao->vertex_attrib_state |= (1 << index);
 }
 
@@ -2955,6 +3010,8 @@ void glDisableVertexAttribArray(GLuint index) {
 		SET_GL_ERROR(GL_INVALID_VALUE)
 	}
 #endif
+	if (cur_vao->vertex_attrib_state & (1 << index))
+		vao_layouts_reset(cur_vao);
 	cur_vao->vertex_attrib_state &= ~(1 << index);
 }
 
@@ -2980,6 +3037,7 @@ void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean norm
 	}
 #endif
 
+	vao_layouts_reset(cur_vao);
 	cur_vao->vertex_attrib_offsets[index] = (uint32_t)pointer;
 	cur_vao->vertex_attrib_vbo[index] = vertex_array_unit;
 
@@ -3254,6 +3312,8 @@ void glBindAttribLocation(GLuint prog, GLuint index, const GLchar *name) {
 	if (param == NULL || sceGxmProgramParameterGetCategory(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE)
 		return;
 	uint32_t attr_index = sceGxmProgramParameterGetResourceIndex(param);
+	
+	p->layout_serial = ++program_layout_serial;
 	
 	// Swapping any previously made bind to the requested attribute
 	for (int i = 0; i < p->attr_highest_idx; i++) {

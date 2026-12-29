@@ -665,8 +665,19 @@ typedef struct {
 	GLboolean mapped;
 } vbo;
 
+// Vertex program already patched for a given VAO + program couple
+#define VAO_LAYOUTS_NUM 4
+typedef struct {
+	uint32_t prog_serial; // Unique id of the program link this entry belongs to (0 = Unused entry)
+	SceGxmVertexProgram *vprog;
+	uint8_t index_type;
+	uint8_t is_packed;
+} vao_layout;
+
 // VAO struct
 typedef struct {
+	vao_layout layouts[VAO_LAYOUTS_NUM];
+	uint8_t layouts_idx;
 	uint32_t index_array_unit;
 	uint8_t vertex_attrib_size[VERTEX_ATTRIBS_NUM];
 	uint32_t vertex_attrib_offsets[VERTEX_ATTRIBS_NUM];
@@ -1087,6 +1098,15 @@ extern vector4f clear_rgba_val; // Current clear color for glClear
 extern viewport gl_viewport; // Current viewport state
 extern GLboolean is_fbo_float; // Current framebuffer mode
 extern vao *cur_vao; // Current in-use vertex array object
+extern GLboolean vgl_use_vao_layouts; // Reuse vertex programs already patched for a VAO
+extern uint32_t vgl_vao_layouts_hits, vgl_vao_layouts_misses; // Usage stats for the above
+
+// To be called whenever the vertex layout described by a VAO changes
+static inline __attribute__((always_inline)) void vao_layouts_reset(vao *v) {
+	for (int i = 0; i < VAO_LAYOUTS_NUM; i++) {
+		v->layouts[i].prog_serial = 0;
+	}
+}
 extern shad_mode shading_mode;
 
 // Culling

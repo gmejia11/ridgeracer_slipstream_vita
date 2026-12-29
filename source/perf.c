@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "utils/settings.h"
 #include <so_util/so_util.h>
 #include <vitaGL.h>
 #include <kubridge.h>
@@ -31,7 +32,7 @@
 extern so_module so_mod, fmodex_mod, fmodevent_mod;
 
 #define PERF_WINDOW 120
-#define MAX_SLOTS 192
+#define MAX_SLOTS 320   // GL calls + hooks: at 192 the last hooks were dropped
 
 typedef uint64_t (*fn8)(uint32_t, uint32_t, uint32_t, uint32_t,
                         uint32_t, uint32_t, uint32_t, uint32_t,
@@ -234,6 +235,8 @@ static int is_game_gl(const char *s) {
     return 0;
 }
 
+static int perf_full(void);
+
 /* Called on the dynlib table right before libRidgeRacer's imports are resolved. */
 void perf_wrap_dynlib(so_default_dynlib *tbl, int count) {
     S_FRAME = new_slot("frame");
@@ -252,6 +255,7 @@ void perf_wrap_dynlib(so_default_dynlib *tbl, int count) {
             continue;
         }
         if (s[0] != 'g' || s[1] != 'l' || !is_game_gl(s)) continue;
+        if (!perf_full()) continue;
         if (ngl >= MAX_GL) continue;
         int sl = new_slot(s);
         if (sl < 0) continue;
@@ -289,26 +293,45 @@ static const uintptr_t gh_fn[MAX_HOOKS] = { REP8(GH, 0) REP8(GH, 1) REP8(GH, 2) 
 static int safe_prologue(uint32_t a, uint32_t b);
 
 #define SHADOW_DEPTH 256
-#define SHADOW_THREADS 8
+#define SHADOW_THREADS 64
+#define MAX_TRAMPS 192
 typedef struct { uint32_t idx, lr; uint64_t t0; } shadow_ent;
 static struct { SceUID thid; int depth; shadow_ent e[SHADOW_DEPTH]; } shadow[SHADOW_THREADS];
 
+// Slots are claimed atomically (two threads could take the same one) and those
+// of threads that ended are reused; there were 8, never reused, and running out
+// of them made perf_exit write outside the array.
 static inline __attribute__((always_inline)) int shadow_slot(void) {
     SceUID me = sceKernelGetThreadId();
     for (int i = 0; i < SHADOW_THREADS; i++) {
-        if (shadow[i].thid == me) return i;
-        if (shadow[i].thid == 0) { shadow[i].thid = me; return i; }
+        SceUID t = __atomic_load_n(&shadow[i].thid, __ATOMIC_ACQUIRE);
+        if (t == me) return i;
+        if (t == 0) {
+            SceUID none = 0;
+            if (__atomic_compare_exchange_n(&shadow[i].thid, &none, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return i;
+        }
+    }
+    for (int i = 0; i < SHADOW_THREADS; i++) {
+        SceUID t = shadow[i].thid;
+        SceKernelThreadInfo ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.size = sizeof(ti);
+        if (sceKernelGetThreadInfo(t, &ti) >= 0) continue;
+        if (__atomic_compare_exchange_n(&shadow[i].thid, &t, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            shadow[i].depth = 0;
+            return i;
+        }
     }
     return -1;
 }
 
-static int tramp_slot[128];
-static int tramp_active[128]; // recursion depth per hook: only the outermost call is timed
+static int tramp_slot[MAX_TRAMPS];
+static int tramp_active[MAX_TRAMPS]; // recursion depth per hook: only the outermost call is timed
 
 // Called from the entry trampoline: r0 = hook index, r1 = original LR.
 void perf_enter(uint32_t idx, uint32_t lr) {
     int t = shadow_slot();
-    if (t < 0) return; // never happens with < 8 threads
+    if (t < 0) return; // never happens with < SHADOW_THREADS live threads
     int d = shadow[t].depth++;
     if (d < SHADOW_DEPTH) {
         shadow[t].e[d].idx = idx;
@@ -354,7 +377,7 @@ static int tramp_init(void) {
 }
 
 static int timed_hook(uintptr_t a, int slot) {
-    if (!tramp_init() || ntramp >= 128 || (a & 3)) return 0;
+    if (!tramp_init() || ntramp >= MAX_TRAMPS || (a & 3)) return 0;
     uint32_t *f = (uint32_t *)a;
     if (!safe_prologue(f[0], f[1])) return 0;
     uint32_t *t = tramp_mem + 8 + ntramp * 14;
@@ -382,7 +405,33 @@ static int timed_hook(uintptr_t a, int slot) {
 }
 
 static int nhooks;
+/*
+ * Every timed call costs a couple of microseconds, and the full list makes
+ * thousands of them per race frame: enough to lower the fps it is measuring.
+ * By default only a few calls per frame are timed, so the fps are close to the
+ * normal build; create ux0:data/ridgeracer/perf_full for the whole breakdown.
+ */
+static int perf_full(void) {
+    static int v = -1;
+    SceIoStat st;
+    if (v < 0) v = sceIoGetstat("ux0:data/ridgeracer/perf_full", &st) >= 0;
+    return v;
+}
+
+static int light_hook(const char *sym) {
+    static const char *const l[] = {
+        "_ZN12CTitanEngine9FrameStepEf", "_ZN12SoundManager6UpdateEf",
+        "_ZN11IGameObject13PreUpdateNodeEf", "_ZN11IGameObject10UpdateNodeEf",
+        "_ZN11IGameObject14PostUpdateNodeEf", "_ZN14CRenderManager6RenderEv",
+        "_ZN4CCar10PostUpdateEf",
+    };
+    for (unsigned i = 0; i < sizeof(l) / sizeof(l[0]); i++)
+        if (!strcmp(sym, l[i])) return 1;
+    return 0;
+}
+
 static void add_hook(so_module *m, const char *sym, const char *label) {
+    if (!perf_full() && !light_hook(sym)) return;
     uintptr_t a = so_symbol(m, sym);
     if (!a) return;
     int sl = new_slot(label);
@@ -551,6 +600,17 @@ void perf_patch(void) {
     add_hook(&so_mod, "_ZN20CRenderNodeLensflare6RenderEjP17CRenderShaderPass", "    NodeLensflare::Render");
     add_hook(&so_mod, "_ZN8CFrame2D18TransformAndRenderEv", "    Frame2D::TransformAndRender");
     add_hook(&so_mod, "_ZN4CCar21GetNearestSplinePointERK8CVector3IfEP18CSplineNearestInfofPS1_PK13CMatrixSpline", "   CCar::GetNearestSplinePoint");
+    add_hook(&so_mod, "_ZN4CCar17_updateSlipStreamEf", "   CCar::_updateSlipStream");
+    add_hook(&so_mod, "_ZN4CCar17_updateRaceMetersEfb", "   CCar::_updateRaceMeters");
+    add_hook(&so_mod, "_ZN13CGripHandling6updateEf", "   GripHandling::update");
+    add_hook(&so_mod, "_ZN14CDriftHandling6updateEf", "   DriftHandling::update");
+    add_hook(&so_mod, "_ZN13CHandlingMode10postUpdateEf", "   HandlingMode::postUpdate");
+    add_hook(&so_mod, "_ZN13CHandlingMode9preUpdateEf", "   HandlingMode::preUpdate");
+    add_hook(&so_mod, "_ZN9IViewport5BeginEv", "  IViewport::Begin");
+    add_hook(&so_mod, "_ZN9IViewport6RenderEv", "  IViewport::Render");
+    add_hook(&so_mod, "_ZN4CCar13pupdateSoundsEf", "   CCar::pupdateSounds");
+    add_hook(&so_mod, "_ZN4CCar24pupdateHandlingCrossfadeEf", "   CCar::HandlingCrossfade");
+    add_hook(&so_mod, "_ZN4CCar26applyCombinedHandlingToCarEf", "   CCar::applyCombinedHandling");
     add_hook(&so_mod, "_ZN9CSkidmark6UpdateEf", "   Skidmark::Update");
     add_hook(&so_mod, "_ZN15CSmoothedBuffer6updateEff", "   SmoothedBuffer::update");
     add_hook(&so_mod, "_ZN7MeshLOD6SetLodEf", "   MeshLOD::SetLod");
@@ -568,8 +628,8 @@ void perf_patch(void) {
     SceUID f = sceIoOpen("ux0:data/ridgeracer/perf.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     if (f >= 0) {
         char hdr[160];
-        int n = snprintf(hdr, sizeof(hdr), "perf v2, window %d frames, ms/frame (calls/frame), %d hooks\n",
-                         PERF_WINDOW, nhooks);
+        int n = snprintf(hdr, sizeof(hdr), "perf v2 %s, window %d frames, ms/frame (calls/frame), %d hooks\n",
+                         perf_full() ? "full" : "light", PERF_WINDOW, nhooks);
         sceIoWrite(f, hdr, n);
         sceIoClose(f);
     }
@@ -749,6 +809,28 @@ static void perf_dump(void) {
                       cache_hit, cache_miss, cache_seq);
         cache_hit = cache_miss = cache_seq = 0;
     }
+    {
+        extern uint32_t vgl_vao_layouts_hits, vgl_vao_layouts_misses;   // lib/vitagl/source/buffers.c
+        if (vgl_vao_layouts_hits || vgl_vao_layouts_misses)
+            n += snprintf(buf + n, sizeof(buf) - n, "  vertex layouts/frame: %.1f reused, %.1f rebuilt\n",
+                          (double)vgl_vao_layouts_hits / fr, (double)vgl_vao_layouts_misses / fr);
+        vgl_vao_layouts_hits = vgl_vao_layouts_misses = 0;
+    }
+    {
+        extern uint32_t sound_wait_us, sound_runs;   // sound_thread.c
+        if (sound_runs)
+            n += snprintf(buf + n, sizeof(buf) - n, "  sound thread/frame: %.2f runs, game thread waited %.3f ms\n",
+                          (double)sound_runs / fr, sound_wait_us / 1000.0 / fr);
+        sound_wait_us = sound_runs = 0;
+    }
+    {
+        extern uint32_t gxm_scene_us, gxm_scenes, gxm_finish_us, gxm_draw_us, gxm_draw_blocks, gxm_draw_frames;   // perf_gxm.c
+        double df = gxm_draw_frames ? gxm_draw_frames : 1;
+        n += snprintf(buf + n, sizeof(buf) - n, "  gxm blocked ms/frame: scenes %.2f (%.1f scenes), finish %.2f, draws %.2f (%.1f blocks) | msaa %d\n",
+                      gxm_scene_us / 1000.0 / fr, gxm_scenes / fr, gxm_finish_us / 1000.0 / fr,
+                      gxm_draw_us / 1000.0 / df, gxm_draw_blocks / df, setting_msaa);
+        gxm_scene_us = gxm_scenes = gxm_finish_us = gxm_draw_us = gxm_draw_blocks = gxm_draw_frames = 0;
+    }
     if (deflate_ok || deflate_bad)
         n += snprintf(buf + n, sizeof(buf) - n, "  libdeflate check: %u chunks identical to zlib, %u DIFFERENT\n",
                       deflate_ok, deflate_bad);
@@ -771,6 +853,7 @@ static void perf_dump(void) {
     frames = 0;
 }
 
+void perf_gxm_frame(void); // perf_gxm.c
 static EGLBoolean perf_eglSwapBuffers(EGLDisplay d, EGLSurface s) {
     uint64_t t = now_us();
     EGLBoolean r = eglSwapBuffers_soloader(d, s);
@@ -778,6 +861,7 @@ static EGLBoolean perf_eglSwapBuffers(EGLDisplay d, EGLSurface s) {
     slot_time[S_SWAP] += e - t;
     slot_calls[S_SWAP]++;
     menu_frame++;
+    perf_gxm_frame();
     if (last_swap) {
         uint32_t ft = (uint32_t)(e - last_swap);
         if (ft > frame_max_us) frame_max_us = ft;

@@ -18,6 +18,7 @@
 
 #pragma GCC optimize ("O3", "no-fast-math")
 
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2098,6 +2099,86 @@ static int install_cfile_read(so_module *m) {
     return 1;
 }
 
+/*
+ * CFrame2D::TransformAndRender (HUD and menus, one call per 2D element, -O0 in
+ * the original). Same order and same virtual calls: children with priority > 0,
+ * the frame itself, then the rest. The list is read again on every step, as the
+ * original does. Frames with a scissor rectangle go to the original code.
+ *
+ * CFrame2D: +8 priority, +12 visible, +16 parent, +20 vector<IRenderLink*>,
+ * +36 dirty, +40 pivot, +56 position, +64 scale, +72 rotation (degrees),
+ * +100 scissor, +104 world matrix, +168 local matrix
+ * vtable: +16 Render, +36 QueryInterface, +40 TransformAndRender
+ */
+#define VT(o, off) (*(void **)(*(uint8_t **)(o) + (off)))
+static void (*f2d_orig)(uint8_t *self);
+static float *(*f2d_mul)(float *out, const float *a, const float *b);   // CMatrix::operator*
+
+static uint8_t *f2d_query(uint8_t *o) {   // eInterfaceType 3 = CFrame2D
+    uint8_t *r = NULL;
+    return ((int (*)(uint8_t *, int, uint8_t **))VT(o, 36))(o, 3, &r) ? r : NULL;
+}
+
+static void f2d_local(uint8_t *self) {   // CFrame2D::GetTransform, dirty frame
+    const float *f = (const float *)self;
+    float *m = (float *)(self + 168);
+    float ang = (float)((double)-f[18] * 3.14159265358979323846 / 180.0);
+    float c = 1.0f, s = ang;   // cosf / sinf of +-0
+    if (ang != 0.0f) { c = cosf(ang); s = sinf(ang); }
+    float px = f[10], py = f[11], sx = f[16], sy = f[17];
+    m[0] = c * sx;  m[1] = -s * sx; m[2] = 0;  m[3] = 0;
+    m[4] = s * sy;  m[5] = c * sy;  m[6] = 0;  m[7] = 0;
+    m[8] = 0;       m[9] = 0;       m[10] = 1; m[11] = 0;
+    m[12] = -px * c * sx - py * s * sy + f[14];
+    m[13] = px * s * sx - py * c * sy + f[15];
+    m[14] = 0;      m[15] = 1;
+}
+
+static void frame2d_transform_and_render(uint8_t *self) {
+    if (!self[12]) return;
+    if (self[100]) { f2d_orig(self); return; }
+    int dirty = self[36];
+    if (dirty) {
+        f2d_local(self);
+        uint8_t *parent = *(uint8_t **)(self + 16);
+        if (parent) parent = f2d_query(parent);
+        if (parent) {
+            float t[16];
+            f2d_mul(t, (float *)(self + 168), (float *)(parent + 104));
+            memcpy(self + 104, t, 64);
+        } else memcpy(self + 104, self + 168, 64);
+        self[36] = 0;
+    }
+    uint8_t **it = *(uint8_t ***)(self + 20);
+    for (; it != *(uint8_t ***)(self + 24); it++) {
+        uint8_t *c = f2d_query(*it);
+        if (!c) continue;
+        if (*(int *)(c + 8) <= 0) break;
+        if (dirty) c[36] = 1;
+        ((void (*)(uint8_t *))VT(c, 40))(c);
+    }
+    ((void (*)(uint8_t *))VT(self, 16))(self);
+    for (; it != *(uint8_t ***)(self + 24); it++) {
+        uint8_t *c = f2d_query(*it);
+        if (!c) continue;
+        if (dirty) c[36] = 1;
+        ((void (*)(uint8_t *))VT(c, 40))(c);
+    }
+}
+
+static int install_frame2d(so_module *m) {
+    uintptr_t a = so_symbol(m, "_ZN8CFrame2D18TransformAndRenderEv");
+    uintptr_t mul = so_symbol(m, "_ZNK7CMatrixmlERKS_");
+    const uint32_t *f = (const uint32_t *)a;
+    // 2.5.4: push {r4-r6, fp, lr}; vpush {d8}; add fp, sp, #24; sub sp, sp, #164
+    if (!setting_rw_frame2d || !a || !mul || f[0] != 0xE92D4870 || f[1] != 0xED2D8B02 ||
+        f[2] != 0xE28DB018 || f[3] != 0xE24DD0A4) return 0;
+    *(uintptr_t *)&f2d_mul = mul;
+    if (!(*(void **)&f2d_orig = make_tramp(a))) return 0;
+    hook_addr(a, (uintptr_t)&frame2d_transform_and_render);
+    return 1;
+}
+
 static uint32_t sym_size(so_module *m, const char *name, uintptr_t *addr) {
     for (uint32_t i = 0; i < m->num_dynsym; i++) {
         Elf32_Sym *s = &m->dynsym[i];
@@ -2328,6 +2409,7 @@ void fastpath_patch(void) {
             if (ok) n_c += install_render_path(m);         // needs sb_GetCaps/SetCaps
             n_c += install_find_file_memo(m);
             n_c += install_cfile_read(m);
+            n_c += install_frame2d(m);
         }
     }
 

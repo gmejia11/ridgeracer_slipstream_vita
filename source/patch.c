@@ -70,6 +70,7 @@ void rr_patch(void);
 void controls_menu_patch(void);
 void social_patch(void);
 void perf_patch(void);
+void sound_thread_patch(void);
 void fastpath_patch(void);
 
 void so_patch(void) {
@@ -81,6 +82,7 @@ void so_patch(void) {
 	controls_menu_patch(); // menu navigation log (profiler build only)
 	social_patch();        // hide Facebook / share widgets
 	perf_patch();
+	sound_thread_patch();  // after the profiler's hooks
 	// Sample hook with symbol name
 	// hook_addr((uintptr_t)so_symbol(&so_mod, "_ZN6glitch2os7Printer5printEPKcz"), (uintptr_t)&hookedFunction);
 	// Or with offset

@@ -35,6 +35,8 @@ extern int  setting_framepacing;
 extern int  setting_obbcache;
 // 0 = hide the Facebook / share widgets (default), 1 = show them as in the original
 extern int  setting_social;
+// 0 = hide the touch buttons drawn during a race (default), 1 = show them as in the original
+extern int  setting_touch_controls;
 // individual switches of the big rewrites (all need rewrite 1), and libdeflate
 extern int  setting_rw_collect;
 extern int  setting_rw_begin;
@@ -42,9 +44,13 @@ extern int  setting_rw_vertex;
 extern int  setting_rw_render;
 extern int  setting_rw_findfile;
 extern int  setting_rw_cfile;
+extern int  setting_rw_frame2d;
+extern int  setting_rw_vaocache;
 extern int  setting_deflate;
 extern int  setting_libpng;
 extern int  setting_prefetch;
+// 1 = run SoundManager::Update on another core while the frame is drawn (sound_thread.c)
+extern int  setting_soundthread;
 
 void settings_load();
 void settings_save();

@@ -126,6 +126,7 @@ set(SOURCES
     source/java.c
     source/patch.c
     source/audio.c
+    source/sound_thread.c
     source/stubs.c
     source/perf.c
     source/fastpath.c
@@ -225,6 +226,15 @@ target_include_directories(${CMAKE_PROJECT_NAME} SYSTEM
 target_include_directories(${CMAKE_PROJECT_NAME}
                            PUBLIC ${CMAKE_SOURCE_DIR}/source
                            )
+
+if (PERF_PROFILE)
+  # time blocked inside sceGxm (source/perf_gxm.c)
+  target_sources(${CMAKE_PROJECT_NAME} PRIVATE source/perf_gxm.c)
+  foreach(f sceGxmBeginScene sceGxmEndScene sceGxmFinish sceGxmTransferFinish sceGxmNotificationWait sceGxmDraw
+            sceGxmReserveVertexDefaultUniformBuffer sceGxmReserveFragmentDefaultUniformBuffer)
+    target_link_libraries(${CMAKE_PROJECT_NAME} -Wl,--wrap=${f})
+  endforeach()
+endif()
 
 if(NDK_PORT)
   target_link_libraries(${CMAKE_PROJECT_NAME}

@@ -150,6 +150,22 @@ void gpu_alloc_paletted_texture(int32_t level, uint32_t w, uint32_t h, SceGxmTex
 // Alloc a planar texture
 void gpu_alloc_planar_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, const void *data, texture *tex);
 
+/*
+ * RR port: sceGxmTransfer* calls are only queued, the hardware reads and writes
+ * the memory later. A texture that was never drawn is freed right away (its
+ * last_frame is OBJ_NOT_USED), so if it is deleted, specified again or moved
+ * just after its mipmaps were requested, the pending transfer writes into
+ * memory that already belongs to something else (heap corruption during race
+ * loads). Wait for the queue before releasing or moving texture memory.
+ */
+extern GLboolean vgl_transfers_pending;
+static inline __attribute__((always_inline)) void gpu_finish_transfers(void) {
+	if (vgl_transfers_pending) {
+		sceGxmTransferFinish();
+		vgl_transfers_pending = GL_FALSE;
+	}
+}
+
 // Dealloc a texture data
 static inline __attribute__((always_inline)) void gpu_free_texture_data(texture *tex) {
 	// Deallocating texture
@@ -181,6 +197,7 @@ static inline __attribute__((always_inline)) void gpu_free_texture_data(texture 
 #endif
 #ifndef TEXTURES_SPEEDHACK
 		if (vgl_framecount - tex->last_frame > FRAME_PURGE_FREQ) {
+			gpu_finish_transfers();
 			vgl_free(tex->data);
 		} else
 #endif

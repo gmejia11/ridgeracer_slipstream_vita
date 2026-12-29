@@ -270,6 +270,12 @@ CXXFLAGS  = $(CFLAGS) -fexceptions -std=gnu++11 -Wno-write-strings
 
 all: $(TARGET).a
 
+# RR port: rebuild the objects when a header (or this file) changes. Without this
+# a change in an inline function of a .h only reached some of the objects.
+$(OBJS): CPPFLAGS += -MMD -MP
+$(OBJS): Makefile
+-include $(OBJS:.o=.d)
+
 $(TARGET).a: $(OBJS)
 	$(AR) -rc $@ $^
 	

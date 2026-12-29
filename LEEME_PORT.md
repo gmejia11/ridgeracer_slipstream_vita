@@ -88,6 +88,8 @@ target `make dump` baja el core dump y lo analiza con vita-parse-core.
 - Perfilado: `cmake .. -DCMAKE_BUILD_TYPE=Release -DVITA3K_BUILD=OFF -DPERF_PROFILE=ON` (carpeta
   `build_perf/`). Cada 120 frames escribe en `ux0:data/ridgeracer/perf.txt` los ms/frame de
   update, render, física (Bullet), sonido, draw calls, subidas de texturas/buffers y espera de GPU.
+  Por defecto solo mide unas pocas funciones (modo ligero), porque medirlas todas baja los fps; el desglose
+  completo se activa creando el archivo vacío `ux0:data/ridgeracer/perf_full`.
 - **fastpath** (`source/fastpath.c`, `source/fastpath_asm.S`): `libRidgeRacer.so` está compilado a
   `-O0`. Antes de inicializar el módulo se reescriben en su sitio unas 1.300 funciones triviales
   (getters, `vector::size/[]`, "return this") y las operaciones de vectores, y `CMatrix::MatrixMultiply`
@@ -163,6 +165,26 @@ target `make dump` baja el core dump y lo analiza con vita-parse-core.
   los botones de Facebook (FBLogin/FBLogout en Perfil, BFbShare en Resultados), BShareIntent y los
   iconos de Facebook de los desafíos reciben `visible="0"` y una posición fuera de pantalla (los
   atributos originales se renombran, el XML sigue bien formado). `social 1` en `config.txt` los muestra.
+- **Botones táctiles de carrera ocultos** (`controls_rr.c`, `install_touch_controls`): gas, freno, flechas y
+  nitro son un layout propio (`IngameTapGUI.xml` y similares) que el juego muestra u oculta con
+  `CControlMapper::SetControllLayoutVisible`; ahí se ocultan gas, freno y flechas (el nitro se queda) salvo
+  en el tutorial (modo 0). Los botones físicos van por `UpdateFromController` y no lo usan.
+  `touch_controls 1` en `config.txt` los muestra.
+- **Sonido en otro núcleo** (`sound_thread.c`): `SoundManager::Update` (~1,9 ms por fotograma en el hilo del
+  juego) se ejecuta en un hilo propio (núcleos 1-2, y el 4º con CapUnlocker) solo mientras
+  `CRenderManager::Render` dibuja; Render lo espera antes de volver. FMOD Ex no admite llamadas simultáneas y la
+  lógica del juego lo usa en todas partes, el dibujo no. `BackgroundMusicPlayer::Update` sigue en el hilo del
+  juego (abre archivos). Se desactiva con `soundthread 0`. perf.txt: línea "sound thread/frame".
+- **Perfilador: esperas dentro de sceGxm** (`perf_gxm.c`, solo con `PERF_PROFILE`): "swap (gpu wait)" no ve
+  las esperas a la GPU en mitad del fotograma, que parecen CPU dentro de `RenderManager::Render`. La línea
+  "gxm blocked ms/frame" las separa (escenas, finish, y draws de más de 0,1 ms en 1 de cada 8 fotogramas).
+- **Caché de atributos por VAO** (`lib/vitagl`, `VAO_LAYOUTS_NUM`): cada VAO recuerda los últimos programas de
+  vértices con los que se dibujó y no los vuelve a preparar. Reutiliza más del 80 % de los draws en carrera, pero en
+  la consola el ahorro es pequeño. Se desactiva con `rw_vaocache 0`.
+- **`CFrame2D::TransformAndRender`** reescrita en C optimizado (`frame2d_transform_and_render` en fastpath.c).
+  Se desactiva con `rw_frame2d 0`.
+- **vitaGL: transferencias pendientes** (`gpu_utils.c`): antes de liberar o mover una textura se espera a que
+  terminen los `sceGxmTransfer` en curso; si no, la GPU podía escribir en memoria ya reutilizada.
 - `CFile::Read` de archivos comprimidos del pack (`cfile_read` en fastpath.c): mismo algoritmo pero con
   caché de los últimos 8 bloques de 64 KB descomprimidos (clave = posición absoluta + tamaños, el OBB no
   cambia). FMOD lee sonidos y música por streaming en trozos de 2 KB a través de CFile, y el original

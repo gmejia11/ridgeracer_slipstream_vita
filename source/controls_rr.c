@@ -255,7 +255,47 @@ static void install_popup_guard(void) {
     hook_addr(a, (uintptr_t)&popup_dtor);
 }
 
+/*
+ * Race touch buttons (gas, brake, left, right, nitro). They are one layout of
+ * their own (IngameTapGUI.xml & co.), which the game shows and hides through
+ * CControlMapper::SetControllLayoutVisible (hidden while paused, for example).
+ * Gas, brake and arrows are hidden one by one; nitro stays, it shows when ready.
+ * The Vita's buttons go through CControlMapper::UpdateFromController, which
+ * doesn't use them, so they are hidden unless "touch_controls 1". The tutorial
+ * (game mode 0) points at them, so it keeps them. Hidden frames take no touches.
+ *
+ * CControlMapper: +32 layout frame, +36 gas, +40 brake, +44 left, +48 right,
+ * +52 nitro (NULL if the layout has none); CFrame2D: +12 visible
+ */
+extern int setting_touch_controls;
+static uint8_t **player_profile;   // the game's PlayerProfile pointer; +796 game mode
+
+static void set_controls_visible(uint8_t *mapper, int visible) {
+    uint8_t *layout = *(uint8_t **)(mapper + 32);
+    if (!layout) return;
+    layout[12] = visible != 0;
+    if (!*player_profile || *(int *)(*player_profile + 796) == 0) return;
+    for (int i = 36; i <= 48; i += 4) {
+        uint8_t *button = *(uint8_t **)(mapper + i);
+        if (button) button[12] = 0;
+    }
+}
+
+static void install_touch_controls(void) {
+    if (setting_touch_controls) return;
+    uintptr_t a = so_symbol(&so_mod, "_ZN14CControlMapper24SetControllLayoutVisibleEb");
+    uintptr_t n = so_symbol(&so_mod, "_ZN14CControlMapper23CreateNitroButtonEffectEv");
+    const uint32_t *f = (const uint32_t *)a, *g = (const uint32_t *)n;
+    // 2.5.4: ldr r3, [r0, #32]; ...; strbne r1, [r3, #12]
+    if (!a || !n || f[2] != 0xE5903020 || f[4] != 0x15C3100C) return;
+    // 2.5.4: ldr r3, [pc, #72]; push {fp}; ldr r3, [pc, r3]; add fp, sp, #0; ldr r3, [r3]; ldr r3, [r3, #796]
+    if (g[0] != 0xE59F3048 || g[2] != 0xE79F3003 || g[5] != 0xE593331C) return;
+    player_profile = *(uint8_t ***)(n + 8 + 8 + g[0x50 / 4]);
+    hook_addr(a, (uintptr_t)&set_controls_visible);
+}
+
 void controls_menu_patch(void) {
+    install_touch_controls();
     install_popup_guard();
     install_set_current_guard();
     frame_to_screen = (void *)so_symbol(&so_mod, "_ZN8CFrame2D17TransformToScreenEff");

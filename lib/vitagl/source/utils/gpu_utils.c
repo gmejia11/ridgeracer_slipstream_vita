@@ -71,6 +71,8 @@ static inline __attribute__((always_inline)) void extract_block(const uint8_t *s
 	}
 }
 
+GLboolean vgl_transfers_pending = GL_FALSE; // Queued sceGxmTransfer jobs that nobody waited for yet
+
 void dxt_compress(uint8_t *dst, uint8_t *src, int w, int h, int isdxt5) {
 	uint8_t block[64];
 	int s = MAX(w, h);
@@ -358,6 +360,7 @@ void gpu_alloc_cube_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, 
 			void *mapped_data = gpu_alloc_mapped_temp(tex_size);
 			vgl_fast_memcpy(mapped_data, data, tex_size);
 			SceGxmTransferFormat dst_fmt = tex_format_to_transfer(format);
+			vgl_transfers_pending = GL_TRUE;
 			sceGxmTransferCopy(
 				w, h, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 				src_format, SCE_GXM_TRANSFER_LINEAR,
@@ -600,6 +603,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
+						vgl_transfers_pending = GL_TRUE;
 						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 4,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 4, NULL, 0, NULL);
@@ -618,6 +622,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
+						vgl_transfers_pending = GL_TRUE;
 						sceGxmTransferCopy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w, NULL, 0, NULL);
@@ -633,6 +638,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
+						vgl_transfers_pending = GL_TRUE;
 						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 2,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 2, NULL, 0, NULL);
@@ -698,6 +704,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 		if (mip_count >= mip_level)
 			texture_data = tex->data;
 		else {
+			gpu_finish_transfers();
 			texture_data = vgl_realloc(tex->data, tex_size);
 			if (!texture_data) {
 				// Reallocation in the same mspace failed, try manually.
@@ -744,6 +751,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
+						vgl_transfers_pending = GL_TRUE;
 						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 4,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 4, NULL, 0, NULL);
@@ -762,6 +770,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
+						vgl_transfers_pending = GL_TRUE;
 						sceGxmTransferCopy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w, NULL, 0, NULL);
@@ -777,6 +786,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
+						vgl_transfers_pending = GL_TRUE;
 						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 2,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 2, NULL, 0, NULL);
@@ -851,6 +861,8 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
 		SceGxmTransferFormat fmt = tex_format_to_transfer(format);
 
 		// Reallocating texture with full mipchain size
+		if (count <= 0)
+			gpu_finish_transfers();
 		void *texture_data = count <= 0 ? vgl_realloc(tex->data, size) : tex->data;
 		if (count <= 0 && !texture_data) {
 			// Reallocation in the same mspace failed, try manually.
@@ -874,6 +886,7 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
 			uint32_t curDstStride = VGL_ALIGN(curWidth >> 1, 8);
 			uint8_t *dstPtr = curPtr + jumps[j];
 			if (curWidth <= 1024 && curHeight <= 1024) {
+				vgl_transfers_pending = GL_TRUE;
 				sceGxmTransferDownscale(
 					fmt, curPtr, 0, 0,
 					curWidth, curHeight,
@@ -950,6 +963,7 @@ int gpu_store_mipmap(int level, uint32_t w, uint32_t h, const void *data, textur
 
 	void *texture_data = tex->data;
 	if (tex->mip_count <= 1) { // first mip: grow the buffer to the whole chain
+		gpu_finish_transfers();
 		texture_data = vgl_realloc(tex->data, size);
 		if (!texture_data) {
 			texture_data = gpu_alloc_mapped_for_gpu(size);
