@@ -42,6 +42,9 @@ typedef struct {
 } pthread_cond_t_bionic;
 
 // pthread_t is same size on bionic and newlib
+// calling thread -> cores in `mask`, plus the 4th one if CapUnlocker is installed
+void set_helper_thread_cores(const char *name, int mask);
+
 int pthread_create_soloader(pthread_t *thread, const pthread_attr_t_bionic *attr, void *(*start)(void *), void *param);
 int pthread_kill_soloader(pthread_t thread, int sig);
 int pthread_join_soloader(pthread_t thread, void **value_ptr);

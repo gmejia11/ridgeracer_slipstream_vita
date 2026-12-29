@@ -17,6 +17,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -28,13 +29,17 @@
 
 #include "utils/logger.h"
 #include "utils/settings.h"
+#include "reimpl/pthr.h"
 
 #define OBB_MAX_HANDLES 64
 #define OBB_SMALL 4096          // fallback buffer when the big one can't be allocated
 #define OBB_READAHEAD (256 * 1024)
 
-typedef struct {
+typedef struct obb_file {
     int used;
+    SceUID tid;      // thread this state belongs to
+    int owner;       // per-thread states: index in obb_pool, -1 = free
+    struct obb_file *next;
     int64_t pos;     // logical position
     int unget;       // pushed-back char or -1
     int64_t buf_off; // file offset of buf[0], -1 = empty
@@ -44,6 +49,16 @@ typedef struct {
 } obb_file;
 
 static obb_file obb_pool[OBB_MAX_HANDLES];
+
+/*
+ * The game opens the pack once and every CFile shares that FILE*: CFile::Read
+ * does fseek + fread on it with no lock, from the main thread and from FMOD's
+ * streaming thread. When the music moved the position in between, a car model
+ * or texture was loaded with bytes of the MP3, which corrupted the heap and
+ * crashed the race load. CFile keeps its own position and always seeks before
+ * reading, so each thread gets its own position and buffer for the same FILE*.
+ */
+static obb_file *obb_thr;   // states of the threads other than the opener
 static SceUID obb_fd = -1;
 static int64_t obb_size;
 static pthread_mutex_t obb_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -156,10 +171,10 @@ static int obb_pread(void *dst, SceSize n, int64_t pos) {
     perf_card_begin();
     int r = sceIoPread(obb_fd, dst, n, pos);
     perf_card_end();
-    return r;
 #else
-    return sceIoPread(obb_fd, dst, n, pos);
+    int r = sceIoPread(obb_fd, dst, n, pos);
 #endif
+    return r;
 }
 
 #ifdef PERF_PROFILE
@@ -182,11 +197,51 @@ static void obb_card_bench(void) {
 
 static void pf_init(void);
 
-static inline obb_file *as_obb(FILE *f) {
+static inline int is_obb(FILE *f) {
     uint8_t *p = (uint8_t *)f;
-    if (p >= (uint8_t *)obb_pool && p < (uint8_t *)(obb_pool + OBB_MAX_HANDLES))
-        return (obb_file *)f;
-    return NULL;
+    return p >= (uint8_t *)obb_pool && p < (uint8_t *)(obb_pool + OBB_MAX_HANDLES);
+}
+
+static obb_file *obb_thread_state(obb_file *h, SceUID me) {
+    int owner = (int)(h - obb_pool);
+    // only the thread itself creates its entry, so this needs no lock
+    for (obb_file *t = __atomic_load_n(&obb_thr, __ATOMIC_ACQUIRE); t; t = t->next)
+        if (t->tid == me && t->owner == owner) return t;
+
+    pthread_mutex_lock(&obb_lock);
+    obb_file *t;
+    for (t = obb_thr; t; t = t->next) {   // reuse a free one or a dead thread's
+        if (t->owner < 0) break;
+        SceKernelThreadInfo ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.size = sizeof(ti);
+        if (sceKernelGetThreadInfo(t->tid, &ti) < 0) break;
+    }
+    int fresh = !t;
+    if (fresh) t = calloc(1, sizeof(*t));
+    if (t) {
+        t->used = 1;
+        t->pos = h->pos;
+        t->unget = -1;
+        t->buf_off = -1;
+        t->buf_len = 0;
+        t->owner = owner;
+        t->tid = me;
+        if (fresh) {
+            t->next = obb_thr;
+            __atomic_store_n(&obb_thr, t, __ATOMIC_RELEASE);
+        }
+    }
+    pthread_mutex_unlock(&obb_lock);
+    return t ? t : h;
+}
+
+// state of the calling thread for an OBB handle, NULL if f is not one
+static inline obb_file *as_obb(FILE *f) {
+    if (!is_obb(f)) return NULL;
+    obb_file *h = (obb_file *)f;
+    SceUID me = sceKernelGetThreadId();
+    return h->tid == me ? h : obb_thread_state(h, me);
 }
 
 int obb_is_path(const char *path) {
@@ -215,6 +270,7 @@ FILE *obb_fopen(void) {
         }
         if (h) {
             h->used = 1;
+            h->tid = sceKernelGetThreadId();
             h->pos = 0;
             h->unget = -1;
             h->buf_off = -1;
@@ -579,6 +635,7 @@ static int pf_end_session(void) {
 
 static void *pf_thread(void *arg) {
     (void)arg;
+    set_helper_thread_cores("prefetch", SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
     for (;;) {
         int save = 0, work = 0;
         uint32_t off = 0, len = 0;
@@ -822,11 +879,18 @@ long ftello_rr(FILE *f) {
 
 int fclose_soloader(FILE *f);
 int fclose_rr(FILE *f) {
-    obb_file *h = as_obb(f);
-    if (!h) return fclose_soloader(f);
+    if (!is_obb(f)) return fclose_soloader(f);
+    obb_file *h = (obb_file *)f;
+    pthread_mutex_lock(&obb_lock);
+    for (obb_file *t = obb_thr; t; t = t->next)
+        if (t->owner == (int)(h - obb_pool)) {
+            free(t->big);
+            t->big = NULL;
+            t->tid = 0;
+            t->owner = -1;
+        }
     free(h->big);
     h->big = NULL;
-    pthread_mutex_lock(&obb_lock);
     h->used = 0;
     pthread_mutex_unlock(&obb_lock);
     return 0;
@@ -865,33 +929,33 @@ char *fgets_rr(char *s, int n, FILE *f) {
 }
 
 int fflush_rr(FILE *f) {
-    if (f && as_obb(f)) return 0;
+    if (f && is_obb(f)) return 0;
     return sceLibcBridge_fflush(f);
 }
 
 int setvbuf_rr(FILE *f, char *buf, int mode, size_t size) {
-    if (as_obb(f)) return 0;
+    if (is_obb(f)) return 0;
     return sceLibcBridge_setvbuf(f, buf, mode, size);
 }
 
 // writes to the (read-only) OBB never happen; refuse them safely
 size_t fwrite_rr(const void *ptr, size_t size, size_t count, FILE *f) {
-    if (as_obb(f)) { errno = EBADF; return 0; }
+    if (is_obb(f)) { errno = EBADF; return 0; }
     return sceLibcBridge_fwrite(ptr, size, count, f);
 }
 
 int fputc_rr(int c, FILE *f) {
-    if (as_obb(f)) return EOF;
+    if (is_obb(f)) return EOF;
     return sceLibcBridge_fputc(c, f);
 }
 
 int fputs_rr(const char *s, FILE *f) {
-    if (as_obb(f)) return EOF;
+    if (is_obb(f)) return EOF;
     return sceLibcBridge_fputs(s, f);
 }
 
 int vfprintf_rr(FILE *f, const char *fmt, va_list ap) {
-    if (as_obb(f)) return -1;
+    if (is_obb(f)) return -1;
     return sceLibcBridge_vfprintf(f, fmt, ap);
 }
 
@@ -901,4 +965,31 @@ int fprintf_rr(FILE *f, const char *fmt, ...) {
     int r = vfprintf_rr(f, fmt, ap);
     va_end(ap);
     return r;
+}
+
+// The caller found that the n bytes it read at pos are wrong: forget every
+// cached copy of them and read them again from the card. Returns 1 if done.
+int obb_reread(FILE *f, void *dst, size_t n, long pos) {
+    obb_file *h = as_obb(f);
+    if (!h) return 0;
+    h->buf_off = -1;
+    pthread_mutex_lock(&obb_cache_lock);
+    for (int i = 0; i < OBB_CACHE_SEGS; i++) {
+        obb_seg *s = &obb_cache[i];
+        if (s->data && s->off < pos + (int64_t)n && s->off + s->len > pos) {
+            obb_cache_total -= s->len;
+            free(s->data);
+            s->data = NULL;
+        }
+    }
+    for (int i = 0; i < PF_SEGS; i++) {
+        pf_seg *s = &pf_store[i];
+        if (s->data && s->off < pos + (int64_t)n && (int64_t)s->off + s->len > pos) {
+            pf_store_bytes -= s->len;
+            free(s->data);
+            s->data = NULL;
+        }
+    }
+    pthread_mutex_unlock(&obb_cache_lock);
+    return obb_pread(dst, (SceSize)n, pos) == (int)n;
 }

@@ -21,6 +21,7 @@
 
 #include "utils/logger.h"
 #include "utils/settings.h"
+#include "reimpl/pthr.h"
 #include <psp2/kernel/processmgr.h>
 void perf_audio_mix(uint64_t us);
 
@@ -50,6 +51,8 @@ static int audio_thread(SceSize argc, void *argv) {
     int ring_fill = 0;       // in stereo frames
     int port = -1;
     int rate = 0, block = 0;
+
+    set_helper_thread_cores("audio", SCE_KERNEL_CPU_MASK_USER_1);
 
     while (1) {
         if (port < 0) {

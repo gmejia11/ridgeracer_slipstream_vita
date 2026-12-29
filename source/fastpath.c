@@ -1973,6 +1973,7 @@ static unsigned (*cf_read_orig)(uint8_t *f, uint8_t *buf, unsigned n);
 static int fast_uncompress(Bytef *dest, uLongf *destLen, const Bytef *src, uLong srcLen);
 size_t fread_rr(void *ptr, size_t size, size_t count, FILE *f);
 int fseek_rr(FILE *f, long off, int whence);
+int obb_reread(FILE *f, void *dst, size_t n, long pos);
 
 #define CK_N 8
 // key = where the chunk is in the pack + its sizes: content-addressed, the OBB never changes
@@ -1999,6 +2000,13 @@ static unsigned cfile_read(uint8_t *f, uint8_t *buf, unsigned n) {
         acc += chunks[i * 3 + 1];
     }
     if (start < 0) return 0;
+    // Bug in the original: the compressed data is read into a buffer of the
+    // largest *decompressed* size, but a chunk that does not compress is a few
+    // bytes longer than its contents, so it wrote past the end of the heap
+    // block (random crashes while loading a race).
+    unsigned maxc = maxbuf;
+    for (unsigned i = 0; i < nch; i++)
+        if (chunks[i * 3 + 2] > maxc) maxc = chunks[i * 3 + 2];
 
     unsigned got = 0, ustart = 0;
     uint8_t *dst = buf;
@@ -2027,7 +2035,7 @@ static unsigned cfile_read(uint8_t *f, uint8_t *buf, unsigned n) {
             if (!data) {
                 pthread_mutex_unlock(&ck_lock);
                 if (!cbuf) {
-                    cbuf = malloc(maxbuf);
+                    cbuf = malloc(maxc);
                     ubuf = malloc(maxbuf);
                     if (!cbuf || !ubuf) { free(cbuf); free(ubuf); return got; }
                 }
@@ -2035,9 +2043,17 @@ static unsigned cfile_read(uint8_t *f, uint8_t *buf, unsigned n) {
                 unsigned r = (unsigned)fread_rr(cbuf, 1, ch[2], fp);
                 if (r != ch[2]) break;
                 uLongf ul = maxbuf;
-                fast_uncompress(ubuf, &ul, cbuf, r);
+                int zr = fast_uncompress(ubuf, &ul, cbuf, r);
+                // The original ignores this error and the game then parses
+                // whatever was in the buffer: read the chunk again instead.
+                for (int t = 0; t < 3 && (zr != Z_OK || ul != ch[1]); t++) {
+                    l_warn("OBB: bad data at 0x%x (%u bytes), reading it again", (unsigned)abs_off, r);
+                    if (!obb_reread(fp, cbuf, r, (long)abs_off)) break;
+                    ul = maxbuf;
+                    zr = fast_uncompress(ubuf, &ul, cbuf, r);
+                }
                 dl = (unsigned)ul;
-                if (ch[1] != dl) break;
+                if (zr != Z_OK || ch[1] != dl) break;
                 unsigned offin = cd[4] - ustart, c = n;
                 if (offin + c > dl) c = dl - offin;
                 memcpy(dst, ubuf + offin, c);

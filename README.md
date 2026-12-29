@@ -15,6 +15,13 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 
 ## Changelog
 
+### Unreleased
+
+- Fixed the background music, which never played in menus or races (FMOD's music streaming thread could not be created).
+- Optional use of the Vita's 4th CPU core for sound and background loading, with the [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker) plugin.
+- Fixed crashes while loading a race: the game reads its data pack from the main thread and the sound streaming thread through one shared file handle, so models and textures could be loaded with bytes of the music. Each thread now has its own position and buffer, and a damaged block is read again.
+- Fixed two more memory errors of the original game: a buffer a few bytes too small for data that does not compress, and deleted pop-ups that stayed in the queue of pop-ups to show.
+
 ### v.1.0
 
 - Initial release.
@@ -61,6 +68,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | `libpng` | `1` | Decode PNGs with the SDK's optimized libpng |
 | `deflate` | `1` | Decompress the OBB data with libdeflate |
 | `cores` | `1` | Pin the game's threads to the Vita's CPU cores |
+| `core3` | `1` | Let the sound and background loading threads also use the 4th core (only with CapUnlocker, needs `cores 1`) |
 | `social` | `0` | `1` shows the (non-working) social network buttons again |
 
 ## Setup Instructions (For End Users)
@@ -73,6 +81,8 @@ In order to properly install the game, you'll have to follow these steps precise
   *KERNEL
   ux0:tai/kubridge.skprx
 ```
+
+- *Optional*: install [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker/releases) in the same way (`CapUnlocker.skprx`, also under `*KERNEL`) to let the game use the 4th CPU core. The game, music included, works without it.
 
 - Install `libshacccg.suprx`, if you don't have it already, by following [this guide](https://samilops2.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx).
 - Obtain your copy of *Ridge Racer Slipstream* **v2.5.4** legally for Android in form of an `.apk` file and an obb (`main.2319.com.namcobandaigames.ridgeracerss.obb`). [You can get all the required files directly from your phone](https://stackoverflow.com/questions/11012976/how-do-i-get-the-apk-of-an-installed-app-without-root-access) or by using an apk extractor you can find in the play store. Other versions won't work.
@@ -127,6 +137,7 @@ vitaGL is built in place in `lib/vitagl`: when switching between builds with dif
 - Rinnegatamante for [so_util](https://github.com/Rinnegatamante/so_util) and [vitaGL](https://github.com/Rinnegatamante/vitaGL).
 - elliencode for [FalsoNDK](https://github.com/elliencode/FalsoNDK).
 - bythos14 for [kubridge](https://github.com/bythos14/kubridge).
+- GrapheneCt for [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker).
 - Eric Biggers for [libdeflate](https://github.com/ebiggers/libdeflate).
 
 ## License

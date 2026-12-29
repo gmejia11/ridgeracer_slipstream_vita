@@ -25,6 +25,8 @@ extern int  setting_msaa;
 extern int  setting_fastpath;
 // 1 = pin the game thread to CPU core 0 and move helper threads to cores 1-2
 extern int  setting_cores;
+// 1 = let sound / prefetch threads also use the 4th core (needs the CapUnlocker plugin)
+extern int  setting_core3;
 // 1 = C rewrites of big engine functions (CRenderNodeMesh::Collect, ...), needs fastpath
 extern int  setting_rewrite;
 // 0 = plain vsync, 1 = steady 30 fps when 60 can't be reached (default), 2 = always 30 fps

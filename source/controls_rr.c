@@ -229,7 +229,34 @@ static void install_set_current_guard(void) {
     hook_addr(a, (uintptr_t)&mc_set_current);
 }
 
+/*
+ * Game bug guard: popups wait in the static queue CPopupGUI::m_PopUpsToShow.
+ * Only CPopupGUI::Close() takes a popup out of it; the destructor does not, so
+ * a popup deleted while still queued (screen changed, or a button pressed
+ * quickly) was opened later by OpenNextPopUp() through freed memory. Blank its
+ * entries like Close() does (OpenNextPopUp skips NULL entries).
+ */
+static void *(*popup_dtor_orig)(void *popup);
+static void ***popup_queue;   // std::vector<CPopupGUI*>: begin, end
+
+static void *popup_dtor(void *popup) {
+    for (void **p = popup_queue[0]; p != popup_queue[1]; p++)
+        if (*p == popup) *p = NULL;
+    return popup_dtor_orig(popup);
+}
+
+static void install_popup_guard(void) {
+    uintptr_t a = so_symbol(&so_mod, "_ZN9CPopupGUID2Ev");
+    popup_queue = (void ***)so_symbol(&so_mod, "_ZN9CPopupGUI14m_PopUpsToShowE");
+    const uint32_t *f = (const uint32_t *)a;
+    // 2.5.4: push {r4,r5,fp,lr}; mov r4, r0
+    if (!a || !popup_queue || f[0] != 0xE92D4830 || f[1] != 0xE1A04000) return;
+    if (!(*(void **)&popup_dtor_orig = fp_make_tramp(a))) return;
+    hook_addr(a, (uintptr_t)&popup_dtor);
+}
+
 void controls_menu_patch(void) {
+    install_popup_guard();
     install_set_current_guard();
     frame_to_screen = (void *)so_symbol(&so_mod, "_ZN8CFrame2D17TransformToScreenEff");
     uintptr_t vt = so_symbol(&so_mod, "_ZTV24MenuControllerSlotRoller");

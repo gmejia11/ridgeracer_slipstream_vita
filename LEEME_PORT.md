@@ -16,6 +16,7 @@ Resultado: `build/ridgeracer_slipstream.vpk` (TitleID `RRSS00001`).
 
 - `kubridge.skprx` en `ur0:tai/config.txt` (sección `*KERNEL`)
 - `libshacccg.suprx` (ShaRKBR33D)
+- Opcional: `CapUnlocker.skprx` (también en `*KERNEL`) para usar el 4.º núcleo
 
 ## Archivos de datos → `ux0:data/ridgeracer/`
 
@@ -96,6 +97,23 @@ target `make dump` baja el core dump y lo analiza con vita-parse-core.
   `ANativeActivity_onCreate`, llamada en 0x277a04) se fija al núcleo 0 con prioridad un poco más alta;
   el resto de hilos (Bullet, RakNet, FMOD, cargas) van a los núcleos 1-2, el hilo de audio al 1 y el
   recolector de vitaGL al 2. Se desactiva con `cores 0` en `config.txt`.
+- **4.º núcleo** (`set_helper_thread_cores` en `pthr.c`): con CapUnlocker, el hilo de audio, los hilos de
+  FMOD (streaming y decodificación de la música) y el de prefetch pueden usar además el núcleo 3. Nunca es
+  su única opción, porque lo comparte el sistema; sin el plugin el kernel rechaza la máscara y se quedan
+  en sus núcleos de siempre. Los hilos propios del juego no lo usan. Se desactiva con `core3 0`.
+- **Música muda (v1.0, issues #1, #3 y #4)**: FMOD pide 8 KB de pila para su hilo de streaming, Bionic lo
+  acepta pero `pthread_attr_setstacksize` de pthread-embedded devuelve EINVAL; `createStream` fallaba con
+  33 (FMOD_ERR_INTERNAL). `pthread_attr_setstacksize_soloader` sube ahora el tamaño al mínimo del port.
+- **Cuelgues al cargar una carrera**: el juego abre el OBB una vez y todos los `CFile` comparten ese `FILE*`
+  (`CFile::Close` no lo cierra si el archivo es del pack). `CFile::Read` hace fseek + fread sin cerrojo desde
+  el hilo principal y desde el de streaming de FMOD; si la música movía la posición en medio, un coche se
+  cargaba con bytes del MP3 y se corrompía el montón. `obbfile.c` da a cada hilo su posición y su búfer para
+  el mismo `FILE*` (`as_obb`). Como red de seguridad, `cfile_read` comprueba el resultado de zlib (el original
+  lo ignora) y relee el bloque dañado (`obb_reread`).
+- **Búfer corto en `CFile::Read`**: el original reserva para los datos comprimidos el tamaño máximo
+  *descomprimido*; 20 `.fsb` tienen bloques hasta 26 bytes mayores comprimidos y escribían fuera.
+- **Pop-ups borrados** (`install_popup_guard` en `controls_rr.c`): el destructor de `CPopupGUI` no quitaba el
+  pop-up de `m_PopUpsToShow` y `OpenNextPopUp` abría memoria liberada.
 - fastpath ronda 2026-11-11: `IGameObject::{Pre,,Post,Post2}UpdateNode` (recorrido del árbol de
   objetos sin copiar el vector ni std::find a -O0), `sBoundingBox::AddPoint`, `CMatrix::VecRotate`,
   `CMatrix::Get(int,int)`, `CRenderMesh::GetMaterial/GetGeometry`. El perfilador mide además

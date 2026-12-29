@@ -20,6 +20,7 @@
 #include "utils/logger.h"
 
 #define PTHR_MAX_OBJECTS 1024
+#define PTHR_STACK_SIZE (512 * 1024) // of every thread the game / FMOD creates
 
 #define BIONIC_PTHREAD_COND_INITIALIZER              0
 #define BIONIC_PTHREAD_MUTEX_INITIALIZER             0
@@ -172,11 +173,16 @@ PTHR_INLINE int _cond_t_static_init(pthread_cond_t_bionic * cond, const pthread_
  * android_main loop that runs update + render). Give that thread core 0 for
  * itself and push every other thread (Bullet workers, RakNet, FMOD, loaders)
  * to cores 1-2 so they never preempt it. Disable with "cores 0" in config.txt.
+ *
+ * With the CapUnlocker plugin (https://github.com/GrapheneCt/CapUnlocker) apps
+ * may also use the 4th core. It is shared with the system, so it is only added
+ * to the cores of the sound and OBB prefetch threads, never the only choice,
+ * and the game's own threads stay on cores 1-2. "core3 0" disables it.
  */
 #include <so_util/so_util.h>
 #include "utils/settings.h"
 
-extern so_module so_mod;
+extern so_module so_mod, fmodex_mod;
 
 // return address of the pthread_create call in ANativeActivity_onCreate
 // (android_native_app_glue starting android_main), libRidgeRacer.so 2.5.4
@@ -184,9 +190,24 @@ extern so_module so_mod;
 
 #define GAME_THREAD_PRIORITY 0x10000100 - 16 // a bit above the default
 
+// Move the calling thread to `mask` plus the 4th core, or to just `mask` when
+// the kernel refuses it (no CapUnlocker).
+void set_helper_thread_cores(const char *name, int mask) {
+    if (!setting_cores)
+        return;
+    if (setting_core3 &&
+        sceKernelChangeThreadCpuAffinityMask(0, mask | SCE_KERNEL_CPU_MASK_SYSTEM) >= 0) {
+        l_info("%s thread: 4th core available", name);
+        return;
+    }
+    l_info("%s thread: no 4th core", name);
+    sceKernelChangeThreadCpuAffinityMask(0, mask);
+}
+
 typedef struct {
     void *(*start)(void *);
     void *param;
+    int fmod;
     int mask;
     int prio;
 } thread_trampoline_t;
@@ -194,7 +215,10 @@ typedef struct {
 static void *thread_trampoline(void *arg) {
     thread_trampoline_t t = *(thread_trampoline_t *)arg;
     free(arg);
-    sceKernelChangeThreadCpuAffinityMask(0, t.mask);
+    if (t.fmod)
+        set_helper_thread_cores("FMOD", t.mask);
+    else
+        sceKernelChangeThreadCpuAffinityMask(0, t.mask);
     if (t.prio)
         sceKernelChangeThreadPriority(0, t.prio);
     return t.start(t.param);
@@ -211,6 +235,8 @@ static void *(*wrap_start(void *(*start)(void *), void **param, uintptr_t caller
     t->start = start;
     t->param = *param;
     t->prio = 0;
+    // FMOD's own threads (music streaming and MP3 decoding)
+    t->fmod = caller >= fmodex_mod.text_base && caller < fmodex_mod.text_base + fmodex_mod.text_size;
     if (caller - so_mod.load_addr == RR_MAIN_THREAD_CALLSITE) {
         t->mask = SCE_KERNEL_CPU_MASK_USER_0;
         t->prio = GAME_THREAD_PRIORITY;
@@ -231,12 +257,12 @@ int pthread_create_soloader(pthread_t *thread, const pthread_attr_t_bionic *attr
     if (!attr) {
         pthread_attr_t a;
         pthread_attr_init(&a);
-        pthread_attr_setstacksize(&a, 512 * 1024);
+        pthread_attr_setstacksize(&a, PTHR_STACK_SIZE);
         ret = pthread_create(thread, &a, start, param);
         pthread_attr_destroy(&a);
     } else{
         _attr_t_static_init((pthread_attr_t_bionic *) attr);
-        pthread_attr_setstacksize(attr->real_ptr, 512 * 1024);
+        pthread_attr_setstacksize(attr->real_ptr, PTHR_STACK_SIZE);
         ret = pthread_create(thread, attr->real_ptr, start, param);
     }
 
@@ -404,6 +430,10 @@ int pthread_attr_setdetachstate_soloader(pthread_attr_t_bionic *attr, int state)
 int pthread_attr_setstacksize_soloader(pthread_attr_t_bionic *attr, size_t stacksize) {
     if (!attr) return -1;
     _attr_t_static_init(attr);
+    // Bionic accepts stacks from 8 KB, pthread-embedded returns EINVAL for that.
+    // FMOD asks for 8 KB for its stream thread and gives up on any error, so
+    // no music ever played. pthread_create_soloader uses its own size anyway.
+    if (stacksize < PTHR_STACK_SIZE) stacksize = PTHR_STACK_SIZE;
     return pthread_attr_setstacksize(attr->real_ptr, stacksize);
 }
 

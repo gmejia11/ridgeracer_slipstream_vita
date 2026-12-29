@@ -15,6 +15,7 @@
 int  setting_msaa;
 int  setting_fastpath;
 int  setting_cores;
+int  setting_core3;
 int  setting_rewrite;
 int  setting_framepacing;
 int  setting_obbcache;
@@ -33,6 +34,7 @@ void settings_reset() {
     setting_msaa = 1; // 2x by default: tested 4x on HW (2026-11-13), GPU-bound: menus drop to 30, race stutters
     setting_fastpath = 1;
     setting_cores = 1;
+    setting_core3 = 1;
     setting_rewrite = 1;
     setting_framepacing = 1;
     setting_obbcache = 1;
@@ -61,6 +63,7 @@ void settings_load() {
             if (strcmp("msaa", buffer) == 0 && value >= 0 && value <= 2) setting_msaa = value;
             if (strcmp("fastpath", buffer) == 0) setting_fastpath = value != 0;
             if (strcmp("cores", buffer) == 0) setting_cores = value != 0;
+            if (strcmp("core3", buffer) == 0) setting_core3 = value != 0;
             if (strcmp("rewrite", buffer) == 0) setting_rewrite = value != 0;
             if (strcmp("framepacing", buffer) == 0 && value >= 0 && value <= 2) setting_framepacing = value;
             if (strcmp("obbcache", buffer) == 0) setting_obbcache = value != 0;
@@ -86,6 +89,7 @@ void settings_save() {
         fprintf(config, "%s %d\n", "msaa", setting_msaa);
         fprintf(config, "%s %d\n", "fastpath", setting_fastpath);
         fprintf(config, "%s %d\n", "cores", setting_cores);
+        fprintf(config, "%s %d\n", "core3", setting_core3);
         fprintf(config, "%s %d\n", "rewrite", setting_rewrite);
         fprintf(config, "%s %d\n", "framepacing", setting_framepacing);
         fprintf(config, "%s %d\n", "obbcache", setting_obbcache);
