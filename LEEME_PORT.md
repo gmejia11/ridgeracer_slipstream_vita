@@ -175,6 +175,11 @@ target `make dump` baja el core dump y lo analiza con vita-parse-core.
   `CRenderManager::Render` dibuja; Render lo espera antes de volver. FMOD Ex no admite llamadas simultáneas y la
   lógica del juego lo usa en todas partes, el dibujo no. `BackgroundMusicPlayer::Update` sigue en el hilo del
   juego (abre archivos). Se desactiva con `soundthread 0`. perf.txt: línea "sound thread/frame".
+- **Relojes** (`clocks_check` en `glutil.c`): además de al arrancar, cada 120 fotogramas se comprueba que CPU, bus
+  y GPU sigan a 444/222/222 MHz. En la consola la GPU aparecía a 111 MHz poco después de arrancar, y las carreras
+  quedaban limitadas por la GPU. Solo sube relojes, no baja los que ponga un plugin. perf.txt: línea "clocks".
+- **Perfilador: tirones** (`HITCH` en perf.txt): cada fotograma de más de 45 ms con lo que lo causó. El archivo se
+  escribe desde otro hilo (antes la escritura era una pausa cada 120 fotogramas).
 - **Perfilador: esperas dentro de sceGxm** (`perf_gxm.c`, solo con `PERF_PROFILE`): "swap (gpu wait)" no ve
   las esperas a la GPU en mitad del fotograma, que parecen CPU dentro de `RenderManager::Render`. La línea
   "gxm blocked ms/frame" las separa (escenas, finish, y draws de más de 0,1 ms en 1 de cada 8 fotogramas).

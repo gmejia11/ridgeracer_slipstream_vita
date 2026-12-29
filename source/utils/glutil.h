@@ -27,6 +27,9 @@ void gl_preload();
 
 void gl_swap();
 
+// CPU / bus / GPU clocks to the maximum, unless they are already higher
+void clocks_check(void);
+
 // eglSwapBuffers for the game, with optional frame pacing (config "framepacing")
 EGLBoolean eglSwapBuffers_soloader(EGLDisplay display, EGLSurface surface);
 

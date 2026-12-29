@@ -17,6 +17,7 @@
 #include <pthread.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <stdio.h>
@@ -769,11 +770,72 @@ static uint64_t last_swap;
 static int frames;
 static uint32_t frame_max_us, frames_over40, frames_over60;
 
+/*
+ * perf.txt is written by a thread: opening and writing the file from the game
+ * thread was itself a pause every PERF_WINDOW frames (and not counted).
+ */
+static char dump_buf[2][32768];
+static int dump_len, dump_idx;
+static SceUID dump_go = -1, dump_free = -1;
+
+static int dump_thread(SceSize argc, void *argv) {
+    (void)argc; (void)argv;
+    sceKernelChangeThreadCpuAffinityMask(0, SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
+    while (1) {
+        sceKernelWaitSema(dump_go, 1, NULL);
+        SceUID f = sceIoOpen("ux0:data/ridgeracer/perf.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0777);
+        if (f >= 0) {
+            sceIoWrite(f, dump_buf[dump_idx], dump_len);
+            sceIoClose(f);
+        }
+        sceKernelSignalSema(dump_free, 1);
+    }
+    return 0;
+}
+
+static void dump_write(int idx, int len) {
+    if (dump_go < 0) {
+        dump_go = sceKernelCreateSema("perf_go", 0, 0, 1, NULL);
+        dump_free = sceKernelCreateSema("perf_free", 0, 1, 1, NULL);
+        SceUID t = sceKernelCreateThread("perf_write", dump_thread, 0x10000100 + 20, 64 * 1024, 0, 0, NULL);
+        sceKernelStartThread(t, 0, NULL);
+    }
+    sceKernelWaitSema(dump_free, 1, NULL); // the previous write ended seconds ago
+    dump_idx = idx;
+    dump_len = len;
+    sceKernelSignalSema(dump_go, 1);
+}
+
+/* Every frame over HITCH_US, with what took the time in that frame alone */
+#define HITCH_US 45000
+static char hitch_buf[4096];
+static int hitch_len;
+static uint64_t slot_prev[MAX_SLOTS];
+static uint32_t frame_total;
+
+static void hitch_check(uint32_t ft) {
+    frame_total++;
+    int log = ft > HITCH_US && hitch_len < (int)sizeof(hitch_buf) - 700;
+    if (log)
+        hitch_len += snprintf(hitch_buf + hitch_len, 64, "  HITCH frame %u: %.1f ms |", (unsigned)frame_total, ft / 1000.0);
+    int lim = hitch_len + 560;
+    for (int i = 0; i < nslots; i++) {
+        uint64_t t = slot_time[i], d = t - slot_prev[i];
+        slot_prev[i] = t;
+        if (log && i != S_FRAME && d >= 1000 && hitch_len < lim - 80)
+            hitch_len += snprintf(hitch_buf + hitch_len, 80, " %s %.1f,", slot_name[i] + strspn(slot_name[i], " "), d / 1000.0);
+    }
+    if (log)
+        hitch_buf[hitch_len++] = '\n';
+}
+
 static void perf_dump(void) {
-    static char buf[32768];
+    static int cur;
+    char *buf = dump_buf[cur];
+    const size_t cap = sizeof(dump_buf[0]);
     int n = 0;
     double fr = frames;
-    n += snprintf(buf + n, sizeof(buf) - n, "=== fps %.1f | frame %.2f ms | file lookups/frame %.1f | max %.1f ms, >40ms %u, >60ms %u\n",
+    n += snprintf(buf + n, cap - n, "=== fps %.1f | frame %.2f ms | file lookups/frame %.1f | max %.1f ms, >40ms %u, >60ms %u\n",
                   slot_time[S_FRAME] ? fr * 1000000.0 / (double)slot_time[S_FRAME] : 0.0,
                   (double)slot_time[S_FRAME] / 1000.0 / fr, (double)slot_calls[S_FILEOPS] / fr,
                   frame_max_us / 1000.0, frames_over40, frames_over60);
@@ -781,75 +843,83 @@ static void perf_dump(void) {
         void stubs_snap_stats(int *builds, int *count, int *state);
         int sb, sc, ss;
         stubs_snap_stats(&sb, &sc, &ss);
-        n += snprintf(buf + n, sizeof(buf) - n, "  file snapshot: built %d times, %d entries, state %d\n", sb, sc, ss);
+        n += snprintf(buf + n, cap - n, "  file snapshot: built %d times, %d entries, state %d\n", sb, sc, ss);
     }
     if (obb_reads) {
         double sec = (double)slot_time[S_OBBIO] / 1000000.0;
-        n += snprintf(buf + n, sizeof(buf) - n, "  OBB read: %.1f MB in %u reads, %.1f MB/s while reading\n",
+        n += snprintf(buf + n, cap - n, "  OBB read: %.1f MB in %u reads, %.1f MB/s while reading\n",
                       obb_bytes / 1048576.0, obb_reads, sec > 0 ? obb_bytes / 1048576.0 / sec : 0.0);
         pthread_mutex_lock(&card_lock);
         uint64_t busy = card_busy_us; card_busy_us = 0;
         pthread_mutex_unlock(&card_lock);
-        n += snprintf(buf + n, sizeof(buf) - n, "  card busy (wall clock): %.2f s = %.1f MB/s real | card benchmark at boot: %.1f MB/s (32 KB reads), %.1f MB/s (512 KB reads)\n",
+        n += snprintf(buf + n, cap - n, "  card busy (wall clock): %.2f s = %.1f MB/s real | card benchmark at boot: %.1f MB/s (32 KB reads), %.1f MB/s (512 KB reads)\n",
                       busy / 1e6, busy ? obb_bytes / 1048576.0 / (busy / 1e6) : 0.0, bench_small, bench_big);
         obb_bytes = 0; obb_reads = 0;
-        n += snprintf(buf + n, sizeof(buf) - n, "  OBB read start vs previous end: same %u, +64KB %u, +1MB %u, back<1MB %u, far %u\n",
+        n += snprintf(buf + n, cap - n, "  OBB read start vs previous end: same %u, +64KB %u, +1MB %u, back<1MB %u, far %u\n",
                       loc_cont, loc_ahead64, loc_ahead1m, loc_behind, loc_far);
         loc_cont = loc_ahead64 = loc_ahead1m = loc_behind = loc_far = 0;
-        n += snprintf(buf + n, sizeof(buf) - n, "  OBB re-read from card (already read before): %.1f MB\n", loc_reread / 1048576.0);
+        n += snprintf(buf + n, cap - n, "  OBB re-read from card (already read before): %.1f MB\n", loc_reread / 1048576.0);
         loc_reread = 0;
     }
     if (pf_b_read || pf_n_hit || pf_matches || pf_aborts || pf_saves) {
-        n += snprintf(buf + n, sizeof(buf) - n, "  prefetch: read ahead %.1f MB, used %.1f MB (%u reads served), dropped %.1f MB | matched %u (recording %d), aborted %u, recordings saved %u\n",
+        n += snprintf(buf + n, cap - n, "  prefetch: read ahead %.1f MB, used %.1f MB (%u reads served), dropped %.1f MB | matched %u (recording %d), aborted %u, recordings saved %u\n",
                       pf_b_read / 1048576.0, pf_b_hit / 1048576.0, pf_n_hit, pf_b_drop / 1048576.0, pf_matches, pf_last_rec, pf_aborts, pf_saves);
         pf_b_read = pf_b_hit = pf_b_drop = 0; pf_n_hit = pf_matches = pf_aborts = pf_saves = 0;
     }
     if (cache_hit || cache_miss) {
-        n += snprintf(buf + n, sizeof(buf) - n, "  OBB cache: %u hits, %u card reads (%u continue a previous read)\n",
+        n += snprintf(buf + n, cap - n, "  OBB cache: %u hits, %u card reads (%u continue a previous read)\n",
                       cache_hit, cache_miss, cache_seq);
         cache_hit = cache_miss = cache_seq = 0;
     }
     {
         extern uint32_t vgl_vao_layouts_hits, vgl_vao_layouts_misses;   // lib/vitagl/source/buffers.c
         if (vgl_vao_layouts_hits || vgl_vao_layouts_misses)
-            n += snprintf(buf + n, sizeof(buf) - n, "  vertex layouts/frame: %.1f reused, %.1f rebuilt\n",
+            n += snprintf(buf + n, cap - n, "  vertex layouts/frame: %.1f reused, %.1f rebuilt\n",
                           (double)vgl_vao_layouts_hits / fr, (double)vgl_vao_layouts_misses / fr);
         vgl_vao_layouts_hits = vgl_vao_layouts_misses = 0;
     }
     {
         extern uint32_t sound_wait_us, sound_runs;   // sound_thread.c
         if (sound_runs)
-            n += snprintf(buf + n, sizeof(buf) - n, "  sound thread/frame: %.2f runs, game thread waited %.3f ms\n",
+            n += snprintf(buf + n, cap - n, "  sound thread/frame: %.2f runs, game thread waited %.3f ms\n",
                           (double)sound_runs / fr, sound_wait_us / 1000.0 / fr);
         sound_wait_us = sound_runs = 0;
     }
     {
         extern uint32_t gxm_scene_us, gxm_scenes, gxm_finish_us, gxm_draw_us, gxm_draw_blocks, gxm_draw_frames;   // perf_gxm.c
         double df = gxm_draw_frames ? gxm_draw_frames : 1;
-        n += snprintf(buf + n, sizeof(buf) - n, "  gxm blocked ms/frame: scenes %.2f (%.1f scenes), finish %.2f, draws %.2f (%.1f blocks) | msaa %d\n",
+        n += snprintf(buf + n, cap - n, "  gxm blocked ms/frame: scenes %.2f (%.1f scenes), finish %.2f, draws %.2f (%.1f blocks) | msaa %d\n",
                       gxm_scene_us / 1000.0 / fr, gxm_scenes / fr, gxm_finish_us / 1000.0 / fr,
                       gxm_draw_us / 1000.0 / df, gxm_draw_blocks / df, setting_msaa);
+        extern int clocks_seen[4];   // glutil.c
+        extern uint32_t clocks_restored;
+        n += snprintf(buf + n, cap - n, "  clocks cpu %d bus %d gpu %d xbar %d (restored %u times) | battery %d C | free MB: vram %.1f ram %.1f phycont %.1f\n",
+                      clocks_seen[0], clocks_seen[1], clocks_seen[2], clocks_seen[3], clocks_restored,
+                      scePowerGetBatteryTemp() / 100, vglMemFree(VGL_MEM_VRAM) / 1048576.0,
+                      vglMemFree(VGL_MEM_RAM) / 1048576.0, vglMemFree(VGL_MEM_SLOW) / 1048576.0);
         gxm_scene_us = gxm_scenes = gxm_finish_us = gxm_draw_us = gxm_draw_blocks = gxm_draw_frames = 0;
     }
     if (deflate_ok || deflate_bad)
-        n += snprintf(buf + n, sizeof(buf) - n, "  libdeflate check: %u chunks identical to zlib, %u DIFFERENT\n",
+        n += snprintf(buf + n, cap - n, "  libdeflate check: %u chunks identical to zlib, %u DIFFERENT\n",
                       deflate_ok, deflate_bad);
     frame_max_us = frames_over40 = frames_over60 = 0;
-    for (int i = 0; i < nslots && n < (int)sizeof(buf) - 128; i++) {
+    for (int i = 0; i < nslots && n < (int)cap - 128; i++) {
         if (i == S_FRAME || i == S_FILEOPS) continue;
         double ms = (double)slot_time[i] / 1000.0 / fr;
         // Skip GL functions that cost nothing; always print game hooks
         if (slot_name[i][0] == 'g' && ms < 0.05) continue;
-        n += snprintf(buf + n, sizeof(buf) - n, "  %-34s %7.2f  (%.1f)\n", slot_name[i], ms,
+        n += snprintf(buf + n, cap - n, "  %-34s %7.2f  (%.1f)\n", slot_name[i], ms,
                       (double)slot_calls[i] / fr);
     }
-    if (ncf) perf_count_dump(buf, &n, sizeof(buf), fr);
-    SceUID f = sceIoOpen("ux0:data/ridgeracer/perf.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0777);
-    if (f >= 0) {
-        sceIoWrite(f, buf, n);
-        sceIoClose(f);
+    if (ncf) perf_count_dump(buf, &n, cap, fr);
+    if (hitch_len && n + hitch_len < (int)cap) {
+        memcpy(buf + n, hitch_buf, hitch_len);
+        n += hitch_len;
     }
-    for (int i = 0; i < nslots; i++) { slot_time[i] = 0; slot_calls[i] = 0; }
+    hitch_len = 0;
+    dump_write(cur, n);
+    cur ^= 1;
+    for (int i = 0; i < nslots; i++) { slot_time[i] = 0; slot_calls[i] = 0; slot_prev[i] = 0; }
     frames = 0;
 }
 
@@ -868,9 +938,10 @@ static EGLBoolean perf_eglSwapBuffers(EGLDisplay d, EGLSurface s) {
         if (ft > 40000) frames_over40++;
         if (ft > 60000) frames_over60++;
         slot_time[S_FRAME] += e - last_swap;
+        hitch_check(ft);
         if (++frames >= PERF_WINDOW) perf_dump();
     }
-    last_swap = now_us();
+    last_swap = e; // the profiler's own work counts as part of the next frame
     return r;
 }
 

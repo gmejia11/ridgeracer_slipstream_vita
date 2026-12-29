@@ -61,6 +61,27 @@ void gl_init() {
  * vsync wait itself is not counted.
  */
 #include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
+
+uint32_t clocks_restored; // times a clock was found below its maximum (perf.c)
+int clocks_seen[4];       // CPU, bus, GPU, crossbar MHz found by the last check
+
+// Set the CPU, bus and GPU clocks to the maximum an application can ask for.
+// Called at boot and every couple of seconds: the GPU was found back at 111 MHz
+// shortly after boot (perf.txt, 2026-12-29), and races were GPU-bound.
+// A higher clock (set by a plugin) is left alone.
+void clocks_check(void) {
+    int low = 0;
+    clocks_seen[0] = scePowerGetArmClockFrequency();
+    clocks_seen[1] = scePowerGetBusClockFrequency();
+    clocks_seen[2] = scePowerGetGpuClockFrequency();
+    clocks_seen[3] = scePowerGetGpuXbarClockFrequency();
+    if (clocks_seen[0] < 444) { scePowerSetArmClockFrequency(444); low = 1; }
+    if (clocks_seen[1] < 222) { scePowerSetBusClockFrequency(222); low = 1; }
+    if (clocks_seen[2] < 222) { scePowerSetGpuClockFrequency(222); low = 1; }
+    if (clocks_seen[3] < 166) { scePowerSetGpuXbarClockFrequency(166); low = 1; }
+    clocks_restored += low;
+}
 
 EGLBoolean eglSwapBuffers_soloader(EGLDisplay display, EGLSurface surface) {
     static uint64_t prev_end;
@@ -68,6 +89,9 @@ EGLBoolean eglSwapBuffers_soloader(EGLDisplay display, EGLSurface surface) {
     static int interval = 1, slow_streak, fast_streak;
 
     uint64_t start = sceKernelGetProcessTimeWide();
+    static uint32_t frame;
+    if (++frame % 120 == 60) // not in the frame where the profiler reads the clocks
+        clocks_check();
     if (setting_framepacing && prev_end) {
         float work = (float)(start - prev_end) / 1000.0f;
         // loading screens / one-off hitches must not flip the mode
