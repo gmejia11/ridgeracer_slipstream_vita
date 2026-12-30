@@ -150,7 +150,9 @@ target `make dump` baja el core dump y lo analiza con vita-parse-core.
   `CFile::Open` hacía fopen/fseek/fread/fclose del OBB entero por cada archivo. Ahora se abre una vez y
   cada fopen devuelve un FILE virtual (posición + lectura adelantada de hasta 256 KB que nunca pasa del
   final del archivo del pack, según el índice TLIB; lecturas con sceIoPread). Se envuelven
-  todas las funciones FILE* que importan el juego y FMOD. `obbcache 0` en `config.txt` lo desactiva.
+  todas las funciones FILE* que importan el juego y FMOD. `obbcache 0` en `config.txt` quita la caché y el prefetch,
+  pero mantiene los manejadores por hilo: antes volvía al `FILE*` compartido sin protección (issue #3: cierre al arrancar en
+  la consola con v1.0; no se reprodujo en Vita3K).
   perf.txt muestra "OBB I/O (opens)": ms/frame de E/S del OBB y aperturas por frame.
 - Caché de "archivo no existe" (`stubs.c`): ahora cubre cualquier ruta (16384 entradas), también
   `access()`, y se vacía entera ante cualquier escritura/creación/renombrado/borrado (fopen/open en

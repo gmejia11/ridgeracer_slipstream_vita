@@ -10,7 +10,12 @@
  *
  * Every FILE* function the game / FMOD import is wrapped: virtual handles are
  * recognized by address (they live in obb_pool), anything else goes to the
- * normal SceLibc bridge. Disable with "obbcache 0" in config.txt.
+ * normal SceLibc bridge.
+ *
+ * "obbcache 0" in config.txt turns off the shared cache and the prefetch, but
+ * not the handles: the game shares one FILE* between the main thread and the
+ * music streaming thread with an unlocked fseek + fread, so with a plain FILE*
+ * models could be loaded with bytes of the music.
  */
 
 #include <psp2/io/fcntl.h>
@@ -245,7 +250,7 @@ static inline obb_file *as_obb(FILE *f) {
 }
 
 int obb_is_path(const char *path) {
-    return setting_obbcache && path && strcmp(path, OBB_PATH) == 0;
+    return path && strcmp(path, OBB_PATH) == 0;
 }
 
 FILE *obb_fopen(void) {
@@ -706,7 +711,7 @@ static void *pf_thread(void *arg) {
 }
 
 static void pf_init(void) {   // obb_lock held, OBB just opened
-    if (!setting_prefetch || pf_thread_started) return;
+    if (!setting_obbcache || !setting_prefetch || pf_thread_started) return;
     sess_log = malloc(sizeof(pf_ent) * PF_MAX_ENT);
     sess_seen = calloc(PF_SEEN, sizeof(uint32_t));
     if (!sess_log || !sess_seen) { free(sess_log); free(sess_seen); sess_log = NULL; sess_seen = NULL; return; }
@@ -723,6 +728,11 @@ static void pf_init(void) {   // obb_lock held, OBB just opened
 // fill dst with up to `want` bytes at pos (want = what the handle would read
 // ahead: up to the end of the pack file). Returns bytes stored, <= 0 on error.
 static int obb_fetch(int64_t pos, uint8_t *dst, int want) {
+    if (!setting_obbcache) {
+        int r = obb_pread(dst, want, pos);
+        if (r > 0) { IO_BYTES(r); IO_LOC(pos, r); }
+        return r;
+    }
     pthread_mutex_lock(&obb_cache_lock);
     int c = cache_lookup(pos, dst, want);
     if (c > 0) {

@@ -31,7 +31,7 @@ extern int  setting_core3;
 extern int  setting_rewrite;
 // 0 = plain vsync, 1 = steady 30 fps when 60 can't be reached (default), 2 = always 30 fps
 extern int  setting_framepacing;
-// 1 = open the OBB once and serve every fopen() of it from that handle (obbfile.c)
+// 1 = keep recent OBB reads in memory and prefetch, 0 = always read the card (obbfile.c)
 extern int  setting_obbcache;
 // 0 = hide the Facebook / share widgets (default), 1 = show them as in the original
 extern int  setting_social;

@@ -30,6 +30,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 **Fixes**
 
 - Fixed crashes while loading a race: the game reads its data pack from the main thread and the music streaming thread through one shared file handle, so models and textures could be loaded with bytes of the music. Each thread now has its own position and buffer, and a damaged block is read again.
+- `obbcache 0` could crash the game: it used to bring back the shared file handle above. Now it only turns the cache off.
 - Fixed two more memory errors of the original game: a buffer a few bytes too small for data that does not compress, and deleted pop-ups that stayed in the queue of pop-ups to show.
 
 **Performance**
@@ -87,7 +88,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | `msaa` | `1` | Anti-aliasing: `0` off, `1` 2x, `2` 4x (too heavy for the GPU) |
 | `framepacing` | `1` | `1` steady 30 FPS when 60 can't be held, `0` plain vsync, `2` always 30 |
 | `prefetch` | `1` | Record race loads and read their data ahead next time |
-| `obbcache` | `1` | Read the OBB through one shared handle with a small cache |
+| `obbcache` | `1` | Keep the last data read from the OBB in memory; `0` always reads the card (also turns `prefetch` off) |
 | `fastpath` | `1` | Optimized replacements for hot game functions |
 | `rewrite` | `1` | C rewrites of the big render / load functions |
 | `libpng` | `1` | Decode PNGs with the SDK's optimized libpng |
