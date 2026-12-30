@@ -165,7 +165,7 @@ vitaGL is built in place in `lib/vitagl`: when switching between builds with dif
 - Rinnegatamante for [so_util](https://github.com/Rinnegatamante/so_util) and [vitaGL](https://github.com/Rinnegatamante/vitaGL).
 - elliencode for [FalsoNDK](https://github.com/elliencode/FalsoNDK).
 - bythos14 for [kubridge](https://github.com/bythos14/kubridge).
-- GrapheneCt for [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker).
+- [GrapheneCt](https://github.com/GrapheneCt) for [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker), the plugin that lets the port use the 4th CPU core.
 - Eric Biggers for [libdeflate](https://github.com/ebiggers/libdeflate).
 
 ## License
