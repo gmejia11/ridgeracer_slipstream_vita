@@ -21,6 +21,7 @@ int  setting_framepacing;
 int  setting_obbcache;
 int  setting_social;
 int  setting_touch_controls;
+int  setting_controls;
 int  setting_rw_collect;
 int  setting_rw_begin;
 int  setting_rw_vertex;
@@ -46,6 +47,7 @@ void settings_reset() {
     setting_obbcache = 1;
     setting_social = 0;
     setting_touch_controls = 0;
+    setting_controls = 0;
     setting_rw_collect = 1;
     setting_rw_begin = 1;
     setting_rw_vertex = 1;
@@ -81,6 +83,7 @@ void settings_load() {
             if (strcmp("obbcache", buffer) == 0) setting_obbcache = value != 0;
             if (strcmp("social", buffer) == 0) setting_social = value != 0;
             if (strcmp("touch_controls", buffer) == 0) setting_touch_controls = value != 0;
+            if (strcmp("controls", buffer) == 0) setting_controls = value != 0;
             if (strcmp("rw_collect", buffer) == 0) setting_rw_collect = value != 0;
             if (strcmp("rw_begin", buffer) == 0) setting_rw_begin = value != 0;
             if (strcmp("rw_vertex", buffer) == 0) setting_rw_vertex = value != 0;
@@ -113,6 +116,7 @@ void settings_save() {
         fprintf(config, "%s %d\n", "obbcache", setting_obbcache);
         fprintf(config, "%s %d\n", "social", setting_social);
         fprintf(config, "%s %d\n", "touch_controls", setting_touch_controls);
+        fprintf(config, "%s %d\n", "controls", setting_controls);
         fprintf(config, "%s %d\n", "rw_collect", setting_rw_collect);
         fprintf(config, "%s %d\n", "rw_begin", setting_rw_begin);
         fprintf(config, "%s %d\n", "rw_vertex", setting_rw_vertex);

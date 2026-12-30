@@ -294,7 +294,53 @@ static void install_touch_controls(void) {
     hook_addr(a, (uintptr_t)&set_controls_visible);
 }
 
+/*
+ * "controls 1": R accelerates and Cross is the nitro (for manual acceleration).
+ * CControlMapper::UpdateFromController is the only code that reads the pad for
+ * driving, so the buttons are swapped just while it runs: menus, pause and
+ * tutorial pop-ups keep theirs. Square is still nitro and L still brakes.
+ *
+ * Cross also confirms in the menus: after a pause (no driving updates for a
+ * while) it must be released once, so "Continue" doesn't spend the nitro.
+ *
+ * CController: +64 Cross, +66 Square, +73 R1 (bool, 1 = pressed)
+ */
+#include <psp2/kernel/processmgr.h>
+extern int setting_controls;
+static int (*update_from_controller)(void *mapper, int auto_gas, float dt);
+static uint8_t **controller;   // CSingleton<CController>::ms_Singleton
+
+static int driving_buttons(void *mapper, int auto_gas, float dt) {
+    static uint64_t last;
+    static int wait_release;
+    uint8_t *c = *controller;
+    uint64_t now = sceKernelGetProcessTimeWide();
+    if (now - last > 200000 || dt <= 0.0f) wait_release = 1;
+    last = now;
+
+    uint8_t cross = c[64], square = c[66], r1 = c[73];
+    if (!cross) wait_release = 0;
+    c[64] = r1;
+    c[66] = square || (cross && !wait_release);
+    c[73] = 0;
+    int r = update_from_controller(mapper, auto_gas, dt);
+    c[64] = cross; c[66] = square; c[73] = r1;
+    return r;
+}
+
+static void install_driving_buttons(void) {
+    if (!setting_controls) return;
+    uintptr_t a = so_symbol(&so_mod, "_ZN14CControlMapper20UpdateFromControllerEbf");
+    controller = (uint8_t **)so_symbol(&so_mod, "_ZN10CSingletonI11CControllerE12ms_SingletonE");
+    const uint32_t *f = (const uint32_t *)a;
+    // 2.5.4: push {r3,r4,r5,r6,fp,lr}; mov r5, r0; ...; ldrb r0, [r6, #61]
+    if (!a || !controller || f[0] != 0xE92D4878 || f[1] != 0xE1A05000 || f[6] != 0xE5D6003D) return;
+    if (!(*(void **)&update_from_controller = fp_make_tramp(a))) return;
+    hook_addr(a, (uintptr_t)&driving_buttons);
+}
+
 void controls_menu_patch(void) {
+    install_driving_buttons();
     install_touch_controls();
     install_popup_guard();
     install_set_current_guard();

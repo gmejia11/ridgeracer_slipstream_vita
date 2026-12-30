@@ -43,6 +43,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 
 **Interface**
 
+- New `controls 1` option: accelerate with R and use the nitro with Cross, for those who play with manual acceleration (see the options table).
 - The touch pedals and arrows are hidden in races, the nitro button stays (`touch_controls 1` shows them all).
 - The "watch ad" buttons, which can't work on the Vita, are hidden.
 
@@ -72,7 +73,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | Right stick | Rotate menu wheels |
 | L | Brake |
 | R / Square | Nitro |
-| Cross | Confirm |
+| Cross | Confirm / accelerate (with manual acceleration) |
 | Circle | Back |
 | Start | Pause |
 | Select | Android "Back" |
@@ -96,6 +97,7 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | `soundthread` | `1` | Update the sound on another core while the frame is drawn (needs `cores 1`) |
 | `gpuscenes` | `1` | Queue the GPU's scenes without waiting for each one to finish; `0` restores the old behaviour |
 | `fastshaders` | `1` | 16-bit colour maths in the shaders, as the game asks for; `0` uses the original 32-bit ones |
+| `controls` | `0` | Buttons while driving: `1` R accelerates and Cross is nitro (for manual acceleration), `0` Cross accelerates and R is nitro. Menus don't change |
 | `touch_controls` | `0` | `1` shows the touch pedals and arrows during races again; the nitro button is always shown, and the tutorial shows them all |
 | `social` | `0` | `1` shows the (non-working) social network and "watch ad" buttons again |
 

@@ -37,6 +37,8 @@ extern int  setting_obbcache;
 extern int  setting_social;
 // 0 = hide the touch buttons drawn during a race (default), 1 = show them as in the original
 extern int  setting_touch_controls;
+// 1 = R accelerates and Cross is the nitro while driving, 0 = Cross and R (default)
+extern int  setting_controls;
 // individual switches of the big rewrites (all need rewrite 1), and libdeflate
 extern int  setting_rw_collect;
 extern int  setting_rw_begin;

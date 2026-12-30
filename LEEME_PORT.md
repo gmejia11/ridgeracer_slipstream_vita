@@ -45,6 +45,10 @@ Las partidas guardadas se crean en `ux0:data/ridgeracer/files/`.
 | Pantalla táctil   | Táctil                         |
 | Inclinar la Vita  | Acelerómetro (volante)         |
 
+Con `controls 1` en `config.txt`, al conducir R acelera y X es el nitro (□ también; L frena). El cambio se hace solo
+dentro de `CControlMapper::UpdateFromController` (`controls_rr.c`), así que los menús no cambian. Tras una pausa hay que
+soltar X una vez antes de que cuente como nitro, para que "Continuar" no lo gaste.
+
 ## Qué hace el port (resumen técnico)
 
 - Carga 3 módulos: `libfmodex.so` (0x9A100000), `libfmodevent.so` (0x9A400000) y
