@@ -113,6 +113,8 @@ SceUID gc_mutex[2];
 static int gc_thread_priority = 0x10000100;
 static int gc_thread_affinity = 0;
 static uint8_t gxm_display_rt_size = 1; // Number of scenes per frame to use for the display rendertarget
+static uint8_t gxm_fbo_rt_size = 1; // Number of scenes per frame to use for framebuffers rendertargets
+uint32_t vgl_rt_num = 0, vgl_rt_mem = 0, vgl_rt_retries = 0; // For profiling
 #ifdef HAVE_PTHREAD
 pthread_t gc_thread;
 #else
@@ -157,7 +159,19 @@ static inline __attribute__((always_inline)) int setup_render_target(SceGxmRende
 	renderTargetParams.scenesPerFrame = refs;
 	renderTargetParams.multisampleMode = msaa_mode;
 	renderTargetParams.driverMemBlock = -1;
-	return sceGxmCreateRenderTarget(&renderTargetParams, rt);
+	int r = sceGxmCreateRenderTarget(&renderTargetParams, rt);
+	if (r && refs > 1) {
+		// More scenes take more driver memory: better a rendertarget that stalls than none
+		vgl_rt_retries++;
+		renderTargetParams.scenesPerFrame = 1;
+		r = sceGxmCreateRenderTarget(&renderTargetParams, rt);
+	}
+	unsigned int size = 0;
+	if (!r && !sceGxmGetRenderTargetMemSize(&renderTargetParams, &size)) {
+		vgl_rt_num++;
+		vgl_rt_mem += size;
+	}
+	return r;
 }
 
 #ifdef HAVE_SHARED_RENDERTARGETS
@@ -569,6 +583,11 @@ static inline __attribute__((always_inline)) void scene_end(void) {
 		sceDisplayWaitVblankStartMulti(vsync_interval);
 }
 
+// Whether drawing on the display would start a new scene
+GLboolean display_scene_needed(void) {
+	return in_use_framebuffer || needs_scene_reset || dirty_framebuffer || dirty_query;
+}
+
 void scene_reset(void) {
 	if (in_use_framebuffer != active_write_fb || needs_scene_reset || dirty_framebuffer || dirty_query) {
 		dirty_framebuffer = GL_FALSE;
@@ -639,7 +658,7 @@ void scene_reset(void) {
 #ifdef HAVE_SHARED_RENDERTARGETS
 				active_write_fb->target = (SceGxmRenderTarget *)get_free_render_target(active_write_fb->width, active_write_fb->height);
 #else
-				int r = setup_render_target(&active_write_fb->target, active_write_fb->width, active_write_fb->height, 1);
+				int r = setup_render_target(&active_write_fb->target, active_write_fb->width, active_write_fb->height, gxm_fbo_rt_size);
 #ifdef LOG_ERRORS
 				if (r) {
 					vgl_log("%s:%d Failed to create a rendertarget of size %dx%d for framebuffer 0x%08X (%s).\n", __FILE__, __LINE__, active_write_fb->width, active_write_fb->height, active_write_fb, get_gxm_error_literal(r));
@@ -694,6 +713,9 @@ void scene_reset(void) {
 	
 	if (dirty_scissor_state) {
 		update_scissor_test();
+	}
+	if (is_rendering_display) {
+		run_deferred_clear();
 	}
 }
 
@@ -796,6 +818,7 @@ void vglSwapBuffers(GLboolean has_commondialog) {
 	dirty_vert_unifs = 0xFFFF;
 	dirty_shader_frag_unifs = GL_TRUE;
 	dirty_shader_vert_unifs = GL_TRUE;
+	flush_deferred_clear();
 	needs_end_scene = GL_FALSE;
 
 	if (!needs_scene_reset)
@@ -1000,4 +1023,14 @@ void vglSetupDisplayRenderTarget(uint8_t size) {
 	}
 #endif
 	gxm_display_rt_size = size;
+}
+
+void vglSetupRenderTargetScenesNum(uint8_t display_size, uint8_t fbo_size) {
+#ifndef SKIP_ERROR_HANDLING
+	if (display_size > MAX_SCENES_PER_FRAME || fbo_size > MAX_SCENES_PER_FRAME) {
+		SET_GL_ERROR(GL_INVALID_VALUE)
+	}
+#endif
+	gxm_display_rt_size = display_size;
+	gxm_fbo_rt_size = fbo_size;
 }

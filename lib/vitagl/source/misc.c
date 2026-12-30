@@ -637,6 +637,94 @@ void glDisable(GLenum cap) {
 	}
 }
 
+/*
+ * Deferred display clear (Ridge Racer port). A game that draws to a framebuffer
+ * object first and to the display at the end usually clears the display before
+ * all of it. On a tile based GPU that is a whole scene (load, clear and store of
+ * every tile) whose result is overwritten. Instead of starting a scene, such a
+ * clear is noted with the state it depends on, and made at the start of the next
+ * display scene (or before a swap or a readback, if nothing is drawn there).
+ */
+GLboolean vgl_defer_display_clear = GL_FALSE;
+uint32_t vgl_deferred_clears = 0; // For profiling
+static void clear_scene(GLbitfield mask);
+static struct {
+	GLbitfield mask;
+	vector4f color;
+	GLdouble depth;
+	GLint stencil;
+	GLboolean depth_mask;
+	uint8_t stencil_front, stencil_back;
+} pending_clear;
+
+static GLboolean defer_display_clear(GLbitfield mask) {
+	// Only if it would start a display scene, with the whole display as target
+	if (active_write_fb || !display_scene_needed() || scissor_test_state || !mask)
+		return GL_FALSE;
+	if (mask & GL_COLOR_BUFFER_BIT)
+		pending_clear.color = clear_rgba_val;
+	if (mask & GL_DEPTH_BUFFER_BIT) {
+		pending_clear.depth = depth_value;
+		pending_clear.depth_mask = depth_mask_state;
+	}
+	if (mask & GL_STENCIL_BUFFER_BIT) {
+		pending_clear.stencil = stencil_value;
+		pending_clear.stencil_front = stencil_mask_front_write;
+		pending_clear.stencil_back = stencil_mask_back_write;
+	}
+	pending_clear.mask |= mask;
+	vgl_deferred_clears++;
+	return GL_TRUE;
+}
+
+// Called by scene_reset once a display scene is ready to be drawn
+void run_deferred_clear(void) {
+	if (!pending_clear.mask)
+		return;
+	GLbitfield mask = pending_clear.mask;
+	pending_clear.mask = 0;
+
+	#define swap_state(type, a, b) { type t = a; a = b; b = t; }
+	#define swap_clear_state() \
+		if (mask & GL_COLOR_BUFFER_BIT) \
+			swap_state(vector4f, clear_rgba_val, pending_clear.color) \
+		if (mask & GL_DEPTH_BUFFER_BIT) { \
+			swap_state(GLdouble, depth_value, pending_clear.depth) \
+			swap_state(GLboolean, depth_mask_state, pending_clear.depth_mask) \
+		} \
+		if (mask & GL_STENCIL_BUFFER_BIT) { \
+			swap_state(GLint, stencil_value, pending_clear.stencil) \
+			swap_state(uint8_t, stencil_mask_front_write, pending_clear.stencil_front) \
+			swap_state(uint8_t, stencil_mask_back_write, pending_clear.stencil_back) \
+		}
+
+	GLboolean scissor = scissor_test_state;
+	if (scissor) {
+		scissor_test_state = GL_FALSE;
+		update_scissor_test();
+	}
+	swap_clear_state();
+	clear_scene(mask);
+	swap_clear_state();
+	// clear_scene left the depth write and stencil state of the noted clear
+	change_depth_write((depth_mask_state && depth_test_state) ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
+	refresh_stencil_settings();
+	if (scissor) {
+		scissor_test_state = GL_TRUE;
+		update_scissor_test();
+	}
+}
+
+// Nothing else was drawn on the display, but it is about to be shown or read
+void flush_deferred_clear(void) {
+	if (!pending_clear.mask)
+		return;
+	framebuffer *fb = active_write_fb;
+	active_write_fb = NULL;
+	scene_reset();
+	active_write_fb = fb;
+}
+
 void glClear(GLbitfield mask) {
 	THREAD_SAFE()
 
@@ -645,8 +733,13 @@ void glClear(GLbitfield mask) {
 		SET_GL_ERROR(GL_INVALID_VALUE);
 	}
 #endif
+	if (vgl_defer_display_clear && defer_display_clear(mask))
+		return;
 	scene_reset();
+	clear_scene(mask);
+}
 
+static void clear_scene(GLbitfield mask) {
 	// Invalidating viewport and culling
 	invalidate_viewport();
 	sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_NONE);

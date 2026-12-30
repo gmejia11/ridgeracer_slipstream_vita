@@ -2220,6 +2220,13 @@ void glLinkProgram(GLuint progr) {
 		}
 #endif
 		if (!p->vshader->prog || !p->fshader->prog) {
+			// If a shader using 16 bit colours doesn't compile, it's compiled again without them
+			char *half_source = NULL, *half_tag = NULL;
+			if (!p->fshader->prog && p->fshader->is_glsl && strstr(p->fshader->source, VGL_HALF_COLORS_TAG)) {
+				half_source = (char *)vglMalloc(strlen(p->fshader->source) + 1);
+				strcpy(half_source, p->fshader->source);
+				half_tag = strstr(half_source, VGL_HALF_COLORS_TAG);
+			}
 			if (p->vshader->is_glsl || p->fshader->is_glsl) {
 				glsl_translator_set_process(p->vshader, p->fshader);
 			}
@@ -2234,7 +2241,19 @@ void glLinkProgram(GLuint progr) {
 				fname = frag_fname;
 #endif
 				vgl_compile_shader(p->fshader, GL_TRUE);
+				if (!p->fshader->prog && half_source) {
+					vgl_free(p->fshader->source);
+					*half_tag = 0;
+					p->fshader->source = half_source;
+					p->fshader->size = strlen(half_source);
+					p->fshader->is_glsl = GL_TRUE;
+					half_source = NULL;
+					glsl_translator_set_process(p->vshader, p->fshader);
+					vgl_compile_shader(p->fshader, GL_TRUE);
+				}
 			}
+			if (half_source)
+				vgl_free(half_source);
 		}
 
 		// Setting progressive default attribute bindings

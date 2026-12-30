@@ -51,6 +51,10 @@ extern int  setting_libpng;
 extern int  setting_prefetch;
 // 1 = run SoundManager::Update on another core while the frame is drawn (sound_thread.c)
 extern int  setting_soundthread;
+// 1 = queue the GPU scenes without waiting for each one, skip the clear-only one
+extern int  setting_gpuscenes;
+// 1 = 16 bit colour maths in the fragment shaders, cheaper final pass (shaders.c)
+extern int  setting_fastshaders;
 
 void settings_load();
 void settings_save();

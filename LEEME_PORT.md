@@ -186,6 +186,22 @@ target `make dump` baja el core dump y lo analiza con vita-parse-core.
 - **Relojes** (`clocks_check` en `glutil.c`): además de al arrancar, cada 120 fotogramas se comprueba que CPU, bus
   y GPU sigan a 444/222/222 MHz. En la consola la GPU aparecía a 111 MHz poco después de arrancar, y las carreras
   quedaban limitadas por la GPU. Solo sube relojes, no baja los que ponga un plugin. perf.txt: línea "clocks".
+- **Escenas de la GPU** (`gpuscenes`, `lib/vitagl`): una carrera usa 8 escenas por fotograma y vitaGL creaba los
+  render targets con `scenesPerFrame = 1`, con lo que `sceGxmBeginScene` espera a que la GPU acabe la escena anterior
+  del mismo target (visto en el motor del Remastered). Ahora se crean con 8 (`vglSetupRenderTargetScenesNum`; si no hay
+  memoria, con 1). Además, el `glClear` de la pantalla que el juego hace antes de dibujar en sus FBO ya no crea una
+  escena: se anota y se hace al empezar la escena final (`vgl_defer_display_clear`, `misc.c`). `gpuscenes 0` lo
+  desactiva todo. En la consola (2026-12-29) la espera dentro del fotograma pasó de 21,9 ms (máx.) a 0,9; lo que
+  falta para 30 fps ahí es trabajo real de la GPU. El control de ritmo miraba solo el tiempo de CPU y saltaba a 60 sin
+  que la GPU llegara: ahora también mira la duración real y espera 10/20/40 s antes de reintentarlo. perf.txt: línea "gxm scene start wait ms, by scene".
+- **Shaders rápidos** (`fastshaders`, `source/shaders.c` y `glsl_half_colors` en `lib/vitagl/source/utils/glsl_utils.c`):
+  el traductor GLSL de vitaGL ignora `lowp`/`mediump` y lo hace todo en 32 bits. Con la marca `//vgl_half_colors` al
+  final de la fuente, los colores van en 16 bits (`vec2` y lo marcado `highp` siguen en 32: son coordenadas). Además la
+  pasada final (brillo o nitro + gradación de color) calcula sus constantes una vez por dibujo. Instrucciones por
+  píxel de los 59 shaders de una carrera: 569 -> 416; pasada final 20 -> 13, nitro 25 -> 20. Si uno no compila se usa
+  el original. La primera partida vuelve a compilar los shaders (tienen su propia entrada en el caché).
+  En la consola no se notó en los tramos más pesados (8 coches: 25,6 -> 25,3 fps de media, GPU ~39 ms por fotograma):
+  ahí el límite no son las instrucciones por píxel (queda por ver si es memoria, texturas o geometría).
 - **Perfilador: tirones** (`HITCH` en perf.txt): cada fotograma de más de 45 ms con lo que lo causó. El archivo se
   escribe desde otro hilo (antes la escritura era una pausa cada 120 fotogramas).
 - **Perfilador: esperas dentro de sceGxm** (`perf_gxm.c`, solo con `PERF_PROFILE`): "swap (gpu wait)" no ve

@@ -297,6 +297,7 @@ extern int NEW_DISPLAY_HEIGHT; // Requested new display height in pixels
 #include "texture_callbacks.h"
 
 // Fixed-function pipeline shader cache settings
+#define VGL_HALF_COLORS_TAG "//vgl_half_colors" // Marks a GLSL fragment shader whose colour maths can use 16 bits
 #define SHADER_CACHE_MAGIC 28 // This must be increased whenever ffp shader sources or shader mask/combiner mask changes
 //#define DUMP_SHADER_SOURCES // Enable this flag to dump shader sources inside shader cache
 
@@ -1222,6 +1223,9 @@ void init_depth_stencil_buffer(uint32_t w, uint32_t h, SceGxmDepthStencilSurface
 void init_display_depth_stencil_surfaces(void); // Creates depth and stencil surfaces for the display
 void start_shader_patcher(void); // Creates a shader patcher instance
 void scene_reset(void); // Resets drawing scene if required
+GLboolean display_scene_needed(void); // Whether drawing on the display would start a new scene
+void run_deferred_clear(void); // Performs the noted display clear in the current scene
+void flush_deferred_clear(void); // Performs the noted display clear in a scene of its own
 GLboolean start_shader_compiler(void); // Starts a shader compiler instance
 
 /* framebuffers.c */

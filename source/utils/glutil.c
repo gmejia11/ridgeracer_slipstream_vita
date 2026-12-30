@@ -12,6 +12,7 @@
 #include "utils/utils.h"
 #include "utils/dialog.h"
 #include "race_end.h"
+#include "shaders.h"
 #include "utils/logger.h"
 #include "utils/settings.h"
 
@@ -48,6 +49,13 @@ void gl_init() {
         vglSetupGarbageCollector(0x10000100, SCE_KERNEL_CPU_MASK_USER_2);
     extern GLboolean vgl_use_vao_layouts;   // lib/vitagl/source/buffers.c
     vgl_use_vao_layouts = setting_rw_vaocache ? GL_TRUE : GL_FALSE;
+    if (setting_gpuscenes) {
+        // With one scene per frame each scene waits for the GPU to finish the
+        // previous one on the same target, and the game uses 8 in a race
+        vglSetupRenderTargetScenesNum(8, 8);
+        extern GLboolean vgl_defer_display_clear;   // lib/vitagl/source/misc.c
+        vgl_defer_display_clear = GL_TRUE;
+    }
     vglInitExtended(0, 960, 544, 6 * 1024 * 1024, msaa);
 }
 
@@ -60,6 +68,10 @@ void gl_init() {
  * framepacing 0 = plain vsync (old behaviour), 2 = always 30 fps.
  * Work time = time between the end of the previous swap and this one, so the
  * vsync wait itself is not counted.
+ * The work time says nothing about the GPU, which runs on its own: at 60, the
+ * real length of the frames is checked too. If it's the GPU that can't hold 60,
+ * going back up waits 10 s, then 20, then 40, so that it doesn't switch back and
+ * forth (each try shows as uneven frames).
  */
 #include <psp2/kernel/processmgr.h>
 #include <psp2/power.h>
@@ -84,11 +96,16 @@ void clocks_check(void) {
     clocks_restored += low;
 }
 
+int pacing_interval = 1;  // for perf.c
+uint32_t pacing_drops;
+
 EGLBoolean eglSwapBuffers_soloader(EGLDisplay display, EGLSurface surface) {
     profile_save_frame();
     static uint64_t prev_end;
     static float ema_ms = 10.0f;
     static int interval = 1, slow_streak, fast_streak;
+    static uint64_t retry_at, up_since;
+    static uint32_t retry_wait = 10, late; // late: one bit per frame that missed 60
 
     uint64_t start = sceKernelGetProcessTimeWide();
     static uint32_t frame;
@@ -103,15 +120,35 @@ EGLBoolean eglSwapBuffers_soloader(EGLDisplay display, EGLSurface surface) {
         slow_streak = work > 16.7f ? slow_streak + 1 : 0;
         fast_streak = work < 15.6f ? fast_streak + 1 : 0;
 
+        // whole length of the previous frame, waits included
+        static uint64_t prev_start;
+        uint32_t period = (uint32_t)(start - prev_start);
+        prev_start = start;
+        if (period > 300000)            // a load: whatever comes next is another scene
+            retry_wait = 10, retry_at = 0, late = 0;
+        else
+            late = late << 1 | (period > 20000);
+
         int want = interval;
         if (setting_framepacing == 2)
             want = 2;
         else if (interval == 1 && slow_streak >= 20 && ema_ms > 16.7f)
             want = 2;          // can't hold 60: steady 30
-        else if (interval == 2 && fast_streak >= 30 && ema_ms < 15.2f)
+        else if (interval == 1 && __builtin_popcount(late) >= 5) {
+            want = 2;          // the CPU could, the GPU can't
+            pacing_drops++;
+            if (start - up_since > 10000000)
+                retry_wait = 10; // it did hold for a while
+            retry_at = start + retry_wait * 1000000ull;
+            if (retry_wait < 40)
+                retry_wait *= 2;
+        }
+        else if (interval == 2 && fast_streak >= 30 && ema_ms < 15.2f && start >= retry_at)
             want = 1;          // enough headroom again: 60
         if (want != interval) {
-            interval = want;
+            interval = pacing_interval = want;
+            late = 0;
+            up_since = start;
             eglSwapInterval(display, interval);
         }
     }
@@ -165,6 +202,14 @@ void glShaderSource_soloader(GLuint shader, GLsizei count,
     }
     str[total_length] = '\0';
 
+    if (setting_fastshaders) {
+        char *fast = shader_make_fast(str);
+        if (fast) {
+            free(str);
+            str = fast;
+            total_length = strlen(str);
+        }
+    }
     load_shader(shader, str, total_length);
 
     free(str);

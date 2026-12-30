@@ -33,6 +33,8 @@ int  setting_deflate;
 int  setting_libpng;
 int  setting_prefetch;
 int  setting_soundthread;
+int  setting_gpuscenes;
+int  setting_fastshaders;
 
 void settings_reset() {
     setting_msaa = 1; // 2x by default: tested 4x on HW (2026-11-13), GPU-bound: menus drop to 30, race stutters
@@ -56,6 +58,8 @@ void settings_reset() {
     setting_libpng = 1;
     setting_prefetch = 1;
     setting_soundthread = 1;
+    setting_gpuscenes = 1;
+    setting_fastshaders = 1;
 }
 
 void settings_load() {
@@ -89,6 +93,8 @@ void settings_load() {
             if (strcmp("libpng", buffer) == 0) setting_libpng = value != 0;
             if (strcmp("prefetch", buffer) == 0) setting_prefetch = value != 0;
             if (strcmp("soundthread", buffer) == 0) setting_soundthread = value != 0;
+            if (strcmp("gpuscenes", buffer) == 0) setting_gpuscenes = value != 0;
+            if (strcmp("fastshaders", buffer) == 0) setting_fastshaders = value != 0;
         }
         fclose(config);
     }
@@ -119,6 +125,8 @@ void settings_save() {
         fprintf(config, "%s %d\n", "libpng", setting_libpng);
         fprintf(config, "%s %d\n", "prefetch", setting_prefetch);
         fprintf(config, "%s %d\n", "soundthread", setting_soundthread);
+        fprintf(config, "%s %d\n", "gpuscenes", setting_gpuscenes);
+        fprintf(config, "%s %d\n", "fastshaders", setting_fastshaders);
         fclose(config);
     }
 }

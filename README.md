@@ -15,12 +15,36 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 
 ## Changelog
 
-### Unreleased
+### v.1.1
 
-- Fixed the background music, which never played in menus or races (FMOD's music streaming thread could not be created).
-- Optional use of the Vita's 4th CPU core for sound and background loading, with the [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker) plugin.
-- Fixed crashes while loading a race: the game reads its data pack from the main thread and the sound streaming thread through one shared file handle, so models and textures could be loaded with bytes of the music. Each thread now has its own position and buffer, and a damaged block is read again.
+**Sound**
+
+- Fixed the background music, which never played in menus or races. FMOD, the game's sound engine, asks for a very small stack for the thread that streams the music; Android accepts it, but the port rejected it and the thread was never created.
+- The game's sound update (volume and distance of every car and effect) now runs on another CPU core while the frame is drawn, instead of taking almost 2 ms of every race frame from the game's main thread. Turn it off with `soundthread 0`.
+
+**4th CPU core (optional, with [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker))**
+
+- Games can normally use 3 of the Vita's 4 CPU cores. If the CapUnlocker plugin is installed, the port detects it by itself and lets the sound, music streaming and background loading threads use the 4th one too, which leaves more room on the others for the game.
+- That core is shared with the system, so it is never the only choice of those threads, and the game's own threads don't use it. Without the plugin everything works the same on the usual 3 cores. Turn it off with `core3 0`.
+
+**Fixes**
+
+- Fixed crashes while loading a race: the game reads its data pack from the main thread and the music streaming thread through one shared file handle, so models and textures could be loaded with bytes of the music. Each thread now has its own position and buffer, and a damaged block is read again.
 - Fixed two more memory errors of the original game: a buffer a few bytes too small for data that does not compress, and deleted pop-ups that stayed in the queue of pop-ups to show.
+
+**Performance**
+
+- The pause when crossing the finish line went from about 0.4 s to under 0.1 s: the profile is saved in the background and the results screen is built over several frames.
+- The CPU no longer stops in the middle of a race frame waiting for the GPU (up to 22 ms before). Turn it off with `gpuscenes 0`.
+- When the GPU can't hold 60 FPS the game stays at a steady 30 instead of moving between 35 and 50.
+- The GPU clock is kept at 222 MHz, it could stay at 111 MHz after starting the game.
+- Lighter shaders with the same image (`fastshaders 0` for the original ones). They are compiled again the first time, so expect some stutter in the first race.
+- Some tracks still drop to about 25 FPS in their heaviest places, mostly with 8 cars.
+
+**Interface**
+
+- The touch pedals and arrows are hidden in races, the nitro button stays (`touch_controls 1` shows them all).
+- The "watch ad" buttons, which can't work on the Vita, are hidden.
 
 ### v.1.0
 
@@ -70,6 +94,8 @@ By doing so, it's basically as if we emulate a minimalist Android environment in
 | `cores` | `1` | Pin the game's threads to the Vita's CPU cores |
 | `core3` | `1` | Let the sound and background loading threads also use the 4th core (only with CapUnlocker, needs `cores 1`) |
 | `soundthread` | `1` | Update the sound on another core while the frame is drawn (needs `cores 1`) |
+| `gpuscenes` | `1` | Queue the GPU's scenes without waiting for each one to finish; `0` restores the old behaviour |
+| `fastshaders` | `1` | 16-bit colour maths in the shaders, as the game asks for; `0` uses the original 32-bit ones |
 | `touch_controls` | `0` | `1` shows the touch pedals and arrows during races again; the nitro button is always shown, and the tutorial shows them all |
 | `social` | `0` | `1` shows the (non-working) social network and "watch ad" buttons again |
 

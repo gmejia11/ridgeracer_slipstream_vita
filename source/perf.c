@@ -891,6 +891,27 @@ static void perf_dump(void) {
         n += snprintf(buf + n, cap - n, "  gxm blocked ms/frame: scenes %.2f (%.1f scenes), finish %.2f, draws %.2f (%.1f blocks) | msaa %d\n",
                       gxm_scene_us / 1000.0 / fr, gxm_scenes / fr, gxm_finish_us / 1000.0 / fr,
                       gxm_draw_us / 1000.0 / df, gxm_draw_blocks / df, setting_msaa);
+        extern uint32_t gxm_scene_idx_us[10], vgl_deferred_clears, vgl_rt_num, vgl_rt_mem, vgl_rt_retries; // vitaGL
+        n += snprintf(buf + n, cap - n, "  gxm scene start wait ms, by scene:");
+        for (int i = 0; i < 10; i++) {
+            n += snprintf(buf + n, cap - n, " %.2f", gxm_scene_idx_us[i] / 1000.0 / fr);
+            gxm_scene_idx_us[i] = 0;
+        }
+        n += snprintf(buf + n, cap - n, " | gpuscenes %d, clears deferred %.1f, render targets %u (%u KB, %u retried)\n",
+                      setting_gpuscenes, vgl_deferred_clears / fr, vgl_rt_num, vgl_rt_mem / 1024, vgl_rt_retries);
+        vgl_deferred_clears = 0;
+        extern uint32_t gxm_gpu_us[10];
+        extern int pacing_interval;            // glutil.c
+        extern uint32_t pacing_drops;
+        double gpu = 0;
+        n += snprintf(buf + n, cap - n, "  GPU ms/frame, by scene:");
+        for (int i = 0; i < 10; i++) {
+            n += snprintf(buf + n, cap - n, " %.2f", gxm_gpu_us[i] / 1000.0 / fr);
+            gpu += gxm_gpu_us[i] / 1000.0 / fr;
+            gxm_gpu_us[i] = 0;
+        }
+        n += snprintf(buf + n, cap - n, " | total %.2f | refreshes per frame %d, 60 fps given up %u times\n",
+                      gpu, pacing_interval, pacing_drops);
         extern int clocks_seen[4];   // glutil.c
         extern uint32_t clocks_restored;
         n += snprintf(buf + n, cap - n, "  clocks cpu %d bus %d gpu %d xbar %d (restored %u times) | battery %d C | free MB: vram %.1f ram %.1f phycont %.1f\n",

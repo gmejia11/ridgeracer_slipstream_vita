@@ -1261,6 +1261,9 @@ void vglSetVertexBufferSize(uint32_t size);
 // Change the scenes per frame value to use for the display rendertarget. Default value: 1
 void vglSetupDisplayRenderTarget(uint8_t size);
 
+// Change the scenes per frame value to use for the display and fbos rendertargets. With 1, a second scene waits for the GPU to finish the previous one. Must be called before vglInit*. Default value: 1, 1.
+void vglSetupRenderTargetScenesNum(uint8_t display_size, uint8_t fbo_size);
+
 // Change the priority and affinity to use for the garbage collector thread. Must be called before vglInit*.
 void vglSetupGarbageCollector(int priority, int affinity);
 

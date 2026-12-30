@@ -143,7 +143,13 @@ inline float4 vgl_atan(float4 x) { return atan(x); }
 #ifdef VGL_IS_VERTEX_SHADER
 varying out float4 gl_Position : POSITION;
 #else
+#ifdef VGL_HALF_COLORS
+varying out half4 gl_FragColor : COLOR;
+inline half4 vglHalfTex2D(sampler2D smp, float2 uvs) { return half4(tex2D(smp, uvs)); }
+inline half4 vglHalfTexCube(samplerCUBE smp, float3 dir) { return half4(texCUBE(smp, dir)); }
+#else
 varying out float4 gl_FragColor : COLOR;
+#endif
 #endif
 )";
 

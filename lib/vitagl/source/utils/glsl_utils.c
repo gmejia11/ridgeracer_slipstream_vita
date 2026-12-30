@@ -777,6 +777,7 @@ void glsl_handle_globals(char *txt, char *out, GLsizei preamble_size) {
 		if (*type == 0)
 			break;
 		if (!strncmp(type, "float", 5) ||
+			!strncmp(type, "half", 4) ||
 			!strncmp(type, "int", 3) || 
 			!strncmp(type, "vec", 3) ||
 			!strncmp(type, "ivec", 4) ||
@@ -817,6 +818,7 @@ HANDLE_VAR:
 	// Second pass: replacing all marked variables
 	if (has_globals) {
 		glsl_replace_marker("\vloat", "static f");
+		glsl_replace_marker("\valf", "static h");
 		glsl_replace_marker("\vnt", "static i");
 		glsl_replace_marker("\vec", "static v");
 		glsl_replace_marker("\vvec", "static i");
@@ -1046,7 +1048,89 @@ LOOP_START:
 	}
 }
 
+/*
+ * Colour maths in 16 bits (Ridge Racer port). The translator drops the precision
+ * qualifiers, so a shader written for lowp/mediump runs its maths in 32 bits, at
+ * about half the speed on the SGX. For the fragment shaders that ask for it (the
+ * application adds VGL_HALF_COLORS_TAG to the source) this turns every float,
+ * vec3 and vec4 not marked as highp into a half and makes texture reads return halves. vec2 is left
+ * alone: they are texture coordinates, and a half is not enough for those.
+ * Uniforms stay as floats in the buffer, and are converted where they are used.
+ */
+#define is_ident(c) (((c) >= 'a' && (c) <= 'z') || ((c) >= 'A' && (c) <= 'Z') || ((c) >= '0' && (c) <= '9') || (c) == '_')
+static char *glsl_half_colors(const char *src) {
+	#define MAX_HALF_UNIFORMS 16
+	char names[MAX_HALF_UNIFORMS][64];
+	const char *types[MAX_HALF_UNIFORMS];
+	int num = 0;
+	GLboolean in_uniform = GL_FALSE, highp = GL_FALSE;
+	const char *unif_type = NULL;
+	char *out = vglMalloc(strlen(src) * 3 + 1), *d = out;
+	char prev = 0;
+	while (*src) {
+		if (!is_ident(*src)) {
+			if (*src == ';')
+				in_uniform = GL_FALSE;
+			if (*src != ' ' && *src != '\t')
+				prev = *src;
+			*d++ = *src++;
+			continue;
+		}
+		const char *start = src;
+		while (is_ident(*src))
+			src++;
+		int len = src - start;
+		#define is_token(t) (len == sizeof(t) - 1 && !strncmp(start, t, len))
+		const char *rep = NULL;
+		if (is_token("uniform")) {
+			in_uniform = GL_TRUE;
+			unif_type = NULL;
+		} else if (is_token("lowp") || is_token("mediump") || is_token("highp")) {
+			highp = is_token("highp"); // What comes next stays in 32 bits
+			rep = " ";
+		} else if (highp)
+			highp = GL_FALSE;
+		else if (is_token("float") || is_token("vec3") || is_token("vec4")) {
+			const char *half = is_token("float") ? "half" : is_token("vec3") ? "half3" : "half4";
+			if (in_uniform)
+				unif_type = half;
+			else
+				rep = half;
+		} else if (is_token("texture2D"))
+			rep = "vglHalfTex2D";
+		else if (is_token("textureCube"))
+			rep = "vglHalfTexCube";
+		else if (in_uniform) {
+			// An array can't be converted as a whole: its uses are left as they are
+			if (unif_type && *src != '[' && num < MAX_HALF_UNIFORMS && len < 64) {
+				strncpy(names[num], start, len);
+				names[num][len] = 0;
+				types[num++] = unif_type;
+			}
+		} else if (prev != '.') {
+			for (int i = 0; i < num; i++) {
+				if (len == strlen(names[i]) && !strncmp(start, names[i], len)) {
+					d += sprintf(d, "%s(%s)", types[i], names[i]);
+					rep = "";
+					break;
+				}
+			}
+		}
+		if (rep) {
+			strcpy(d, rep);
+			d += strlen(rep);
+		} else {
+			vgl_fast_memcpy(d, start, len);
+			d += len;
+		}
+		prev = 'a';
+	}
+	*d = 0;
+	return out;
+}
+
 void glsl_translator_process(shader *s) {
+	GLboolean half_colors = s->type == GL_FRAGMENT_SHADER && strstr(s->source, VGL_HALF_COLORS_TAG);
 	uint32_t source_size = 1 + strlen(s->source);
 	uint32_t size = 1;
 	GLboolean hasFragCoord = GL_FALSE, hasInstanceID = GL_FALSE, hasVertexID = GL_FALSE, hasPointCoord = GL_FALSE;
@@ -1091,6 +1175,14 @@ void glsl_translator_process(shader *s) {
 #ifdef DEBUG_GLSL_PREPROCESSOR
 	vgl_log("%s:%d %s: GLSL preprocessor output:\n\n%s\n\n", __FILE__, __LINE__, __func__, out);
 #endif
+	char *half_out = NULL;
+	// Unused functions of a file shared with the vertex shaders are gone at this point
+	if (strstr(out, "mat2") || strstr(out, "mat3") || strstr(out, "mat4"))
+		half_colors = GL_FALSE;
+	if (half_colors) {
+		out = half_out = glsl_half_colors(out);
+		size += strlen("#define VGL_HALF_COLORS\n");
+	}
 	size += strlen(out);
 	
 	// Nukeing precision directives
@@ -1183,6 +1275,8 @@ void glsl_translator_process(shader *s) {
 		if (hasColor)
 			strcat(s->source, "varying in float4 gl_Color : COLOR;\n");
 	}
+	if (half_colors)
+		strcat(s->source, "#define VGL_HALF_COLORS\n");
 	strcat(s->source, glsl_hdr);
 	if (glsl_precision_low)
 		strcat(s->source, glsl_precision_hdr);
@@ -1199,6 +1293,8 @@ void glsl_translator_process(shader *s) {
 	char *text = s->source + preamble_size;
 	strcat(s->source, out);
 	glsl_preprocessor_clean();
+	if (half_out)
+		vgl_free(half_out);
 
 	switch (glsl_sema_mode) {
 		case VGL_MODE_SHADER_PAIR:
@@ -1302,7 +1398,10 @@ void glsl_translator_process(shader *s) {
 
 	// Manually handle * operator replacements for vector * matrix and matrix * vector operations support
 	char *dst = vglMalloc(size + MEM_ENLARGER_SIZE); // FIXME: This is just an estimation, check if 1MB is enough/too big
-	glsl_inject_mul(s->source, dst, preamble_size);
+	if (half_colors)
+		strcpy(dst, s->source); // No matrices there, and vglMul would turn halves back into floats
+	else
+		glsl_inject_mul(s->source, dst, preamble_size);
 	vgl_free(s->source);
 	// Manually handle global variables, adding "static" to them
 	char *dst2 = vglMalloc(strlen(dst) + MEM_ENLARGER_SIZE); // FIXME: This is just an estimation, check if 1MB is enough/too big
